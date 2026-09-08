@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ApiClientError, api, getMe, type User } from "./api";
+import { ApiClientError, api, getMe, onAccessIdentityLost, type User } from "./api";
 import { useSettings } from "./settings-context";
 import { idleRemainingSeconds, shouldLockOnHide } from "./settings";
 import { useToast } from "./ui";
@@ -10,7 +10,7 @@ interface Session {
   unlockExpiresAt: number | null;
   idleRemaining: number | null;
   recoveryRemaining: number;
-  code: "ok" | "not_provisioned" | "disabled" | "loading";
+  code: "ok" | "not_provisioned" | "disabled" | "loading" | "unauthenticated";
   error: string;
   refresh: () => Promise<void>;
   doUnlock: (input: { code?: string; recoveryCode?: string }) => Promise<void>;
@@ -33,6 +33,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const lockInFlight = useRef(false);
   const unlockedRef = useRef(false);
   const countdownStartedAt = useRef(0);
+  const codeRef = useRef(code);
+  codeRef.current = code;
 
   const refresh = useCallback(async () => {
     try {
@@ -69,6 +71,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    return onAccessIdentityLost(() => {
+      if (codeRef.current !== "ok") return;
+      unlockedRef.current = false;
+      setUnlocked(false);
+      setUnlockExpiresAt(null);
+      setIdleRemaining(null);
+      setCode("unauthenticated");
+    });
+  }, []);
 
   const doUnlock = useCallback(async (input: { code?: string; recoveryCode?: string }) => {
     const result = await api.unlock(input);

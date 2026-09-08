@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { Button } from "../components/Button";
 import { OtpBoxes } from "../components/OtpBoxes";
@@ -104,9 +104,11 @@ export function EnrollPage() {
 export function GatePage({
   title,
   body,
+  children,
 }: {
   title: string;
   body: string;
+  children?: ReactNode;
 }) {
   return (
     <main className="mesh-glow mx-auto flex min-h-[100dvh] max-w-lg flex-col justify-center px-6">
@@ -114,8 +116,46 @@ export function GatePage({
         <SealMark size={40} />
         <h1 className="font-display mt-6 text-4xl tracking-tight">{title}</h1>
         <p className="mt-3 text-muted">{body}</p>
+        {children}
       </div>
     </main>
+  );
+}
+
+const REAUTH_RELOAD_SECONDS = 8;
+
+export function SessionExpiredPage() {
+  const [left, setLeft] = useState(REAUTH_RELOAD_SECONDS);
+  const reloading = useRef(false);
+
+  function reload() {
+    if (reloading.current) return;
+    reloading.current = true;
+    window.location.reload();
+  }
+
+  useEffect(() => {
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      const remaining = REAUTH_RELOAD_SECONDS - Math.floor((Date.now() - started) / 1000);
+      if (remaining <= 0) {
+        window.clearInterval(id);
+        setLeft(0);
+        reload();
+        return;
+      }
+      setLeft(remaining);
+    }, 250);
+    return () => window.clearInterval(id);
+  }, []);
+
+  return (
+    <GatePage title="登录已过期" body="当前 Access 登录已失效，需要重新登录。">
+      <p className="mt-3 text-sm text-tertiary">{left} 秒后刷新页面</p>
+      <Button type="button" className="mt-6" onClick={reload}>
+        重新登录
+      </Button>
+    </GatePage>
   );
 }
 

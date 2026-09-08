@@ -1,3 +1,5 @@
+import { isAccessIdentityLost } from "./access-identity";
+
 export type Category =
   | "server"
   | "database"
@@ -75,6 +77,21 @@ export class ApiClientError extends Error {
   }
 }
 
+type IdentityLostHandler = () => void;
+
+let identityLostHandler: IdentityLostHandler | null = null;
+
+export function onAccessIdentityLost(handler: IdentityLostHandler): () => void {
+  identityLostHandler = handler;
+  return () => {
+    if (identityLostHandler === handler) identityLostHandler = null;
+  };
+}
+
+function notifyAccessIdentityLost(): void {
+  identityLostHandler?.();
+}
+
 const inflight = new Map<string, Promise<unknown>>();
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -93,9 +110,31 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: {
         "Content-Type": "application/json",
         ...(init?.headers ?? {}),
+        "X-Requested-With": "XMLHttpRequest",
       },
     });
-    const body = (await res.json()) as { error?: string; code?: string } & T;
+    const lost = (code?: string) => isAccessIdentityLost({ url: res.url, status: res.status, code });
+    const jsonLike = (res.headers.get("content-type") ?? "").toLowerCase().includes("application/json");
+    if (!jsonLike) {
+      if (lost()) {
+        notifyAccessIdentityLost();
+        throw new ApiClientError("无法验证身份", "unauthenticated", res.status);
+      }
+      throw new ApiClientError("请求失败", "error", res.status);
+    }
+    let body: { error?: string; code?: string } & T;
+    try {
+      body = (await res.json()) as { error?: string; code?: string } & T;
+    } catch {
+      if (lost()) {
+        notifyAccessIdentityLost();
+        throw new ApiClientError("无法验证身份", "unauthenticated", res.status);
+      }
+      throw new ApiClientError("请求失败", "error", res.status);
+    }
+    if (lost(body.code)) {
+      notifyAccessIdentityLost();
+    }
     if (!res.ok) {
       throw new ApiClientError(body.error ?? "请求失败", body.code ?? "error", res.status);
     }

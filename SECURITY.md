@@ -28,6 +28,8 @@
 
 本地开发使用 `wrangler.jsonc` 的 `access.dev` 模拟身份。若当前 Wrangler 不识别该字段，非 production 环境会回退到 `BOOTSTRAP_ADMIN_EMAIL`。生产必须设置 `ENVIRONMENT=production` 并启用 Access。不要把模拟身份用于生产。
 
+前端 `/api/*` 请求带 `X-Requested-With: XMLHttpRequest`，让 Access 在会话过期时对 AJAX 返回 401，而不是把 `fetch` 重定向到登录页。已进入应用后的 401 无业务码或 `unauthenticated` 会换成门禁页并整页刷新；`unlock_required` 仍走开锁，不重新登录。
+
 未登记邮箱返回 `{ code: "not_provisioned" }`。`GET /api/me` 同时把该 Access 邮箱写入访客列表，供管理员在团队页开通。访客不是用户：不占 20 人名额、不能开锁、不能读记录。访客列表仅管理员可见。
 
 ## 信封加密

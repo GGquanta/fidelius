@@ -1,7 +1,7 @@
 import { createBrowserRouter, Navigate, Outlet, RouterProvider } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { DashboardPage } from "./pages/Dashboard";
-import { EnrollPage, GatePage, SessionLoading } from "./pages/Gate";
+import { EnrollPage, GatePage, SessionExpiredPage, SessionLoading } from "./pages/Gate";
 import { RecordDetailPage } from "./pages/RecordDetail";
 import { RecordFormPage } from "./pages/RecordForm";
 import { UsersPage } from "./pages/Users";
@@ -20,6 +20,9 @@ function Shell() {
 
   if (code === "loading") {
     return <SessionLoading />;
+  }
+  if (code === "unauthenticated") {
+    return <SessionExpiredPage />;
   }
   if (error) {
     return <GatePage title="无法连接" body={error} />;

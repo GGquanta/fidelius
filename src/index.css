@@ -365,11 +365,9 @@ button {
 
 .wordmark-fx {
   position: absolute;
-  left: -8%;
-  bottom: 58%;
-  width: 116%;
-  height: auto;
-  aspect-ratio: 140 / 40;
+  inset: -14px -18px -12px -14px;
+  width: calc(100% + 32px);
+  height: calc(100% + 26px);
   overflow: visible;
   pointer-events: none;
   z-index: 0;
@@ -402,17 +400,20 @@ button {
 .wordmark-wisp {
   fill: none;
   stroke-linecap: round;
-  opacity: 0.7;
+  stroke-dasharray: 36 52;
+  opacity: 0.55;
 }
 
 .wordmark-wisp-a {
   stroke: var(--violet-400);
   stroke-width: 1.15;
+  animation: wordmark-wisp 5.6s linear infinite;
 }
 
 .wordmark-wisp-b {
   stroke: var(--peach-500);
   stroke-width: 0.9;
+  animation: wordmark-wisp 7.2s linear infinite reverse;
 }
 
 .wordmark-spark {
@@ -997,6 +998,12 @@ html.dark .side-hit:hover {
     filter:
       drop-shadow(0 0 7px color-mix(in srgb, var(--violet-400) 70%, transparent))
       drop-shadow(0 0 14px color-mix(in srgb, var(--peach-500) 40%, transparent));
+  }
+}
+
+@keyframes wordmark-wisp {
+  to {
+    stroke-dashoffset: -88;
   }
 }
 

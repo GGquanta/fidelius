@@ -176,7 +176,7 @@ export function ShareView() {
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-[720px] flex-col px-4 py-8">
-      <Wordmark />
+      <Wordmark className="self-center" />
       <article className="mt-8 rounded-xl border border-line bg-surface px-6 py-6 shadow-elev-2">
         {phase === "loading" ? <ShareSkeleton /> : null}
         {phase === "invalid" ? <p>链接无效或已失效。</p> : null}

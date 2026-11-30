@@ -13,6 +13,9 @@ const ACTION_LABEL: Record<string, string> = {
   unshare: "收回",
   delete: "删除",
   reveal: "查看",
+  link_create: "创建临时链接",
+  link_delete: "删除临时链接",
+  link_open: "打开临时链接",
 };
 
 export function AuditLog({ recordId, revision }: { recordId: string; revision: number }) {
@@ -114,7 +117,7 @@ export function AuditLog({ recordId, revision }: { recordId: string; revision: n
             <li key={`${entry.at}-${entry.action}-${index}`}>
               <p className="text-sm">{ACTION_LABEL[entry.action] ?? entry.action}</p>
               <p className="mt-0.5 font-mono text-[12px] text-tertiary">
-                {formatTime(entry.at)} · {entry.actorEmail}
+                {formatTime(entry.at)} · {entry.actorEmail || "匿名"}
               </p>
             </li>
           ))}

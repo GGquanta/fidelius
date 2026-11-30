@@ -4,14 +4,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "build:production": "CLOUDFLARE_ENV=production tsc -b && CLOUDFLARE_ENV=production vite build",
+    "build:share": "vite build --config vite.share.config.ts",
+    "build": "tsc -b && npm run build:share && vite build",
+    "build:production": "CLOUDFLARE_ENV=production tsc -b && CLOUDFLARE_ENV=production npm run build:share && CLOUDFLARE_ENV=production vite build",
     "preview": "npm run build && vite preview",
     "deploy": "wrangler deploy --keep-vars",
     "types": "wrangler types",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "tsc -b && vite build && wrangler deploy --dry-run"
+    "check": "tsc -b && npm run build:share && vite build && wrangler deploy --dry-run"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.0",

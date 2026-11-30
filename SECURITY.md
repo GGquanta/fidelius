@@ -64,6 +64,22 @@ IV / nonce 每次加密重新随机生成，与密文一并存储。
 
 `reveal` 必须同时满足：Cookie 有效、KV 会话存在、会话属于当前用户。带 `fields` 的 `PATCH /api/records/:id` 同样须开锁；未开锁提交字段返回 `{ code: "unlock_required" }`。仅改 `title` / `description` 不须开锁，且不得重加密或改动 `wrappedDek`、`secretsCipher`、`fieldMeta`、`category`。已有记录的分类不可更改。
 
+## 临时链接
+
+生产 Access 仍保护整站。例外只有 `/share`、`/share/status`、`/share/open` 与 `/share-assets/*`，用更具体的路径应用 Bypass。不要放行 `/`、`/assets/*`、`/api/*`。这些公开路由不得调用 `resolveEmail`，也不得写入访客。
+
+token 为 32 字节随机数，base64url 放在网址片段 `#` 后面。片段不会出现在请求日志里。服务端只在 `POST` JSON 体里接收 token，查找键是它的 SHA-256。原始 token 用 `MASTER_KEY` 加密后存在 `linkrec:{recordId}`，只在所有者已开锁时解密返回。代码、审计和结构化日志不记录请求体、token、网址和字段值。不要给这个 Worker 打开请求体日志。
+
+创建时把当时的标题、描述、分类、`fieldMeta`、`wrappedDek`、`secretsCipher` 复制进 `link:{hash}`。之后改记录不会从这个链接漏出新内容。打开时所有者必须仍是 `active`，记录必须还在，否则删除链接并返回同一个 `not_found`。失效、过期、格式不对也是这个码，文案「链接无效或已失效」。
+
+创建和再次读取网址都要开锁。删除不要求开锁，以便封存后仍能收回。封存时界面丢掉已显示的网址。
+
+`status` 与 `open` 必须带 `X-Requested-With: XMLHttpRequest`，否则在作废或缩短到期时间之前拒绝。公开响应带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY`。生产环境还有 `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'`。本地开发要让 Vite 注入刷新脚本，这条 CSP 只在非 development 环境发送。说明页 HTML 不含记录内容和 token。字段用文本节点渲染。
+
+阅读后销毁打开时，解密快照后先删除两个键，再返回明文。关闭时，`link` 与 `linkrec` 都还没有 `openedAt` 才算第一次解锁：先写公开快照的 `openedAt` 与此后 30 秒的 `expiresAt`，再写 `linkrec`，写完才返回明文。任一键已经有 `openedAt` 时，到期时间取两边 `expiresAt` 与较早的 `openedAt` 之后 30 秒里更早的那个，不另起 30 秒；还停在原到期时间的那一键补写成这个值。因此只读到其中一个旧值不会把窗口顺延。`POST /share/status` 使用同一个到期时间，但不开始计时。KV 的 `expirationTtl` 最短 60 秒，是否过期以对象里的 `expiresAt` 为准。
+
+30 秒清空只去掉页面上的残留，挡肩窥和往返缓存。拿到响应的人已经持有明文。KV 没有条件写入，也不是强一致：同一地点的并发双开可能都成功；两个键都还是未打开的旧值时，约 60 秒内另一次打开仍可能写成自己的 30 秒。同一地点立即生效，全球约 1 分钟内是尽力而为。不为此引入 Durable Objects。
+
 ## TOTP 防爆破
 
 键 `lockout:{userId}` 记录失败次数。连续 5 次失败后 15 分钟内拒绝校验。成功开锁或成功核销恢复码清零。锁定期间返回 `{ code: "totp_locked" }`，不提示剩余次数。验证码或恢复码错误均返回 `{ code: "totp_invalid" }`，文案不区分哪一种。
@@ -80,7 +96,7 @@ TOTP 允许当前窗口及前后各一个窗口（共约 90 秒），防止时�
 
 - `at` ISO 时间
 - `actorId`、`actorEmail`
-- `action`：`create` | `update` | `share` | `unshare` | `delete` | `reveal`
+- `action`：`create` | `update` | `share` | `unshare` | `delete` | `reveal` | `link_create` | `link_delete` | `link_open`
 - `detail`：字段名或被分享用户 id，不含秘密值
 
 开锁成功记在用户侧，不写入记录审计（避免把「谁在看」与字段值关联进同一条明文）。

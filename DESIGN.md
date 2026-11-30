@@ -41,8 +41,12 @@ fidelius/
 | `unlock:{userId}` | `{ token, exp }` TTL 600 |
 | `lockout:{userId}` | `{ fails, until? }` |
 | `enroll:{userId}` | 绑定过程中的临时 TOTP 明文，TTL 600 |
+| `linkrec:{recordId}` | 所有者管理的临时链接：`tokenHash`、加密后的 token、`burn`、`expiresAt`、`openedAt`、`createdAt` |
+| `link:{sha256}` | 公开查找。含创建当时的标题、描述、分类、`fieldMeta`、`wrappedDek`、`secretsCipher`，以及 `recordId`、`ownerId`、`burn`、`expiresAt`、`openedAt`、`createdAt`。不含原始 token |
 
 写入后返回内存中的新值，不立即回读 KV。
+
+关闭阅读后销毁时，`link` 与 `linkrec` 共用一个到期时间。两边都没有 `openedAt` 才把到期改成此后 30 秒。否则取更早的 `expiresAt`，且不超过较早的 `openedAt` 之后 30 秒，并把还停在原到期时间的那一键补成同一个值。`POST /share/status` 只读这个结果，不开始计时。
 
 ## 用户对象
 
@@ -120,8 +124,15 @@ interface VaultRecord {
 | POST | `/api/users` | `{ email, displayName }` |
 | POST | `/api/users/provision` | `{ email }`，将访客开通为待绑定成员 |
 | POST | `/api/users/:id/disable` | 停用 |
+| POST | `/api/records/:id/link` | 须开锁。`{ expiresIn: "1d"\|"7d"\|"30d"\|"90d", burn?: boolean }`，`burn` 缺省 `true`。已有未过期链接返回 `409 link_exists` |
+| DELETE | `/api/records/:id/link` | 所有者删除，不要求开锁 |
+| GET | `/share` | 公开说明页，不含记录内容 |
+| POST | `/share/status` | `{ token }`，须 `X-Requested-With: XMLHttpRequest`。有效时 `{ burn, expiresAt }` |
+| POST | `/share/open` | `{ token }`，同样须该请求头。返回快照明文与 `expiresAt` |
 
-错误码：`not_provisioned`、`pending_enroll`、`disabled`、`forbidden`、`totp_invalid`、`totp_locked`、`unlock_required`、`user_limit`、`user_has_records`、`not_found`、`validation`。
+`GET /api/records/:id`：所有者已开锁时 `link` 含 `token`；所有者未开锁时 `link` 不含 `token`；没有链接时 `link` 为 `null`。其他访问者不返回 `link`。列表不返回 `link`。
+
+错误码：`not_provisioned`、`pending_enroll`、`disabled`、`forbidden`、`totp_invalid`、`totp_locked`、`unlock_required`、`user_limit`、`user_has_records`、`not_found`、`validation`、`link_exists`。
 
 ## 界面
 
@@ -129,7 +140,7 @@ interface VaultRecord {
 
 旋钮：方差 7、动效 5、密度 5。
 
-路由：`/` 概览，`/vault` 保险库（`?category=` `?q=`），`/new` 新建条目（`?category=` 预选分类，缺省为通用），`/records/:id` 详情，`/records/:id/edit` 编辑，`/users` 团队（admin）。
+路由：`/` 概览，`/vault` 保险库（`?category=` `?q=`），`/new` 新建条目（`?category=` 预选分类，缺省为通用），`/records/:id` 详情，`/records/:id/edit` 编辑，`/users` 团队（admin），`/share` 临时查看（公开，不进应用壳；token 在网址片段）。
 
 ### 令牌
 
@@ -320,7 +331,8 @@ interface VaultRecord {
 - Access 身份在已进入应用后丢失：门页「登录已过期」，说明「当前 Access 登录已失效，需要重新登录。」主按钮「重新登录」立即刷新页面；8 秒墙钟倒计时后同样刷新，文案「n 秒后刷新页面」。不可关闭，不是仪式。首次会话失败仍用「无法连接」。开锁过期与 403 业务门禁不走此页。
 - 概览：四卡数字、条/环、10 分类瓷砖计数、近更 5 行、周柱；admin 名额位一并占住，避免卡片后插
 - 保险库：页签计数与纸内记录卡
-- 详情：整张纸（抬头瓷砖 + 标题、字段 sunken、侧栏时间 / 审计）
+- 详情：整张纸（抬头瓷砖 + 标题、字段 sunken、侧栏时间 / 分享 / 临时链接 / 审计）
+- 临时查看：独立纸面，说明与「解锁」，解锁后只读字段与剩余秒数。30 秒倒计时只做状态反馈
 - 编辑：纸面字段；未返回前表单不出现、不可填
 - 团队：抬头计数、进度条、若干成员行
 - 侧栏：保险库与分类计数

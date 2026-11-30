@@ -2,6 +2,14 @@ import { Hono } from "hono";
 import { deleteCookie } from "hono/cookie";
 import { resolveEmail } from "./access";
 import {
+  createRecordLink,
+  deleteRecordLink,
+  openShareLink,
+  readOwnerLink,
+  shareLinkStatus,
+} from "./links";
+import { shareDocument, shareSecurityHeaders } from "./share-page";
+import {
   createRecord,
   deleteRecord,
   getAudit,
@@ -58,10 +66,55 @@ type AppEnv = {
 const app = new Hono<AppEnv>();
 
 app.onError((error, c) => {
-  if (error instanceof ApiError) return jsonError(error);
-  console.error(JSON.stringify({ msg: "unhandled", code: "internal", error: String(error) }));
-  return c.json({ error: "服务器错误", code: "internal" }, 500);
+  const response =
+    error instanceof ApiError
+      ? jsonError(error)
+      : Response.json({ error: "服务器错误", code: "internal" }, { status: 500 });
+  if (!(error instanceof ApiError)) {
+    console.error(JSON.stringify({ msg: "unhandled", code: "internal", error: String(error) }));
+  }
+  if (!new URL(c.req.url).pathname.startsWith("/share")) return response;
+  const headers = new Headers(response.headers);
+  for (const [name, value] of shareSecurityHeaders(String(c.env.ENVIRONMENT))) headers.set(name, value);
+  return new Response(response.body, { status: response.status, headers });
 });
+
+async function readShareToken(request: { json: () => Promise<unknown> }): Promise<string> {
+  try {
+    const body = (await request.json()) as { token?: unknown };
+    return typeof body.token === "string" ? body.token : "";
+  } catch {
+    return "";
+  }
+}
+
+app.get("/share", (c) => {
+  const headers = shareSecurityHeaders(String(c.env.ENVIRONMENT));
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  return new Response(shareDocument(String(c.env.ENVIRONMENT)), { status: 200, headers });
+});
+
+app.post("/share/status", async (c) => {
+  if (c.req.header("X-Requested-With") !== "XMLHttpRequest") {
+    await c.req.text();
+    throw new ApiError(400, "validation", "请求无效");
+  }
+  const token = await readShareToken(c.req);
+  return c.json(await shareLinkStatus(c.env, token), 200, shareHeaderRecord(c.env));
+});
+
+app.post("/share/open", async (c) => {
+  if (c.req.header("X-Requested-With") !== "XMLHttpRequest") {
+    await c.req.text();
+    throw new ApiError(400, "validation", "请求无效");
+  }
+  const token = await readShareToken(c.req);
+  return c.json(await openShareLink(c.env, token), 200, shareHeaderRecord(c.env));
+});
+
+function shareHeaderRecord(env: Env): Record<string, string> {
+  return Object.fromEntries(shareSecurityHeaders(String(env.ENVIRONMENT)));
+}
 
 app.use("/api/*", async (c, next) => {
   const email = await resolveEmail(c.req.raw, c.env, c.executionCtx as { access?: { getIdentity(): Promise<{ email?: string } | null> } });
@@ -218,20 +271,36 @@ app.post("/api/records", async (c) => {
 app.get("/api/records/:id", async (c) => {
   const user = requireActive(c);
   const { record, access } = await getRecordForUser(c.env, user, c.req.param("id"));
-  return c.json({
-    record: {
-      id: record.id,
-      title: record.title,
-      description: record.description,
-      category: record.category,
-      ownerId: record.ownerId,
-      sharedWith: record.sharedWith,
-      fieldMeta: record.fieldMeta,
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-      access,
-    },
-  });
+  const body: Record<string, unknown> = {
+    id: record.id,
+    title: record.title,
+    description: record.description,
+    category: record.category,
+    ownerId: record.ownerId,
+    sharedWith: record.sharedWith,
+    fieldMeta: record.fieldMeta,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    access,
+  };
+  if (access === "owner") {
+    body.link = await readOwnerLink(c.env, record.id, c.get("unlocked"));
+  }
+  return c.json({ record: body });
+});
+
+app.post("/api/records/:id/link", async (c) => {
+  const user = requireActive(c);
+  const body = await c.req.json<{ expiresIn?: string; burn?: boolean }>();
+  requireUnlock(c);
+  const link = await createRecordLink(c.env, user, c.req.param("id"), body);
+  return c.json({ link }, 201);
+});
+
+app.delete("/api/records/:id/link", async (c) => {
+  const user = requireActive(c);
+  await deleteRecordLink(c.env, user, c.req.param("id"));
+  return c.json({ ok: true });
 });
 
 app.patch("/api/records/:id", async (c) => {

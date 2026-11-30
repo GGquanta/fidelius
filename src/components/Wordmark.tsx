@@ -4,18 +4,18 @@ const STAR =
 export function Wordmark() {
   return (
     <span className="wordmark">
-      <svg className="wordmark-fx" viewBox="0 0 140 40" aria-hidden>
+      <svg className="wordmark-fx" viewBox="0 0 140 40" preserveAspectRatio="xMidYMid meet" aria-hidden>
         <path
           className="wordmark-wisp wordmark-wisp-a"
-          d="M6 30 C 32 6, 58 34, 102 12 S 132 8, 136 18"
+          d="M2 20 C 36 6, 90 5, 138 12"
         />
         <path
           className="wordmark-wisp wordmark-wisp-b"
-          d="M10 8 C 42 22, 70 2, 128 22"
+          d="M18 16 C 52 8, 100 8, 132 14"
         />
-        <path className="wordmark-spark spark-a" d={STAR} transform="translate(2 2) scale(0.42)" />
-        <path className="wordmark-spark spark-b" d={STAR} transform="translate(118 4) scale(0.32)" />
-        <path className="wordmark-spark spark-c" d={STAR} transform="translate(96 26) scale(0.24)" />
+        <path className="wordmark-spark spark-a" d={STAR} transform="translate(-4 4) scale(0.42)" />
+        <path className="wordmark-spark spark-b" d={STAR} transform="translate(130 2) scale(0.32)" />
+        <path className="wordmark-spark spark-c" d={STAR} transform="translate(118 12) scale(0.24)" />
       </svg>
       <span className="wordmark-name">Fidelius</span>
     </span>

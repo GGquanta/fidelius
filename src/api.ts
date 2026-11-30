@@ -35,6 +35,14 @@ export interface RecordField extends FieldMeta {
   value: string;
 }
 
+export interface RecordLink {
+  token?: string;
+  burn: boolean;
+  expiresAt: string;
+  openedAt: string | null;
+  createdAt: string;
+}
+
 export interface RecordMeta {
   id: string;
   title: string;
@@ -46,6 +54,7 @@ export interface RecordMeta {
   createdAt: string;
   updatedAt: string;
   access: "owner" | "shared";
+  link?: RecordLink | null;
 }
 
 export interface RevealedRecord extends RecordMeta {
@@ -235,6 +244,12 @@ export const api = {
     }),
   unshare: (id: string, userId: string) =>
     request<{ record: RecordMeta }>(`/api/records/${id}/share/${userId}`, { method: "DELETE" }),
+  createLink: (id: string, input: { expiresIn: "1d" | "7d" | "30d" | "90d"; burn: boolean }) =>
+    request<{ link: RecordLink & { token: string } }>(`/api/records/${id}/link`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  deleteLink: (id: string) => request<{ ok: boolean }>(`/api/records/${id}/link`, { method: "DELETE" }),
   audit: (id: string, params?: { offset?: number; limit?: number }) => {
     const search = new URLSearchParams();
     if (params?.offset != null) search.set("offset", String(params.offset));

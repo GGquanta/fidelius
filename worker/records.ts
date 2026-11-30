@@ -1,8 +1,8 @@
+import { appendAudit } from "./audit";
 import { decryptSecrets, encryptSecrets, importMasterKey } from "./crypto";
 import { validateRecordInput } from "./templates";
 import {
   ApiError,
-  AUDIT_LIMIT,
   AUDIT_PAGE_SIZE,
   getJson,
   keys,
@@ -26,17 +26,6 @@ async function readIndex(env: Env, key: string): Promise<IdList> {
 
 async function writeIndex(env: Env, key: string, ids: string[]): Promise<void> {
   await putJson(env.FIDELIUS, key, { recordIds: [...new Set(ids)] });
-}
-
-async function appendAudit(env: Env, recordId: string, entry: AuditEntry): Promise<void> {
-  const current = (await getJson<{ entries: AuditEntry[] }>(env.FIDELIUS, keys.audit(recordId))) ?? {
-    entries: [],
-  };
-  current.entries.push(entry);
-  if (current.entries.length > AUDIT_LIMIT) {
-    current.entries = current.entries.slice(-AUDIT_LIMIT);
-  }
-  await putJson(env.FIDELIUS, keys.audit(recordId), current);
 }
 
 function metaOf(record: VaultRecord, access: "owner" | "shared") {
@@ -191,6 +180,9 @@ export async function deleteRecord(env: Env, user: User, id: string): Promise<vo
   if (access !== "owner") throw new ApiError(403, "forbidden", "仅所有者可删除");
   await env.FIDELIUS.delete(keys.record(id));
   await env.FIDELIUS.delete(keys.audit(id));
+  const pointer = await getJson<{ tokenHash?: string }>(env.FIDELIUS, keys.linkRec(id));
+  if (pointer?.tokenHash) await env.FIDELIUS.delete(keys.link(pointer.tokenHash));
+  await env.FIDELIUS.delete(keys.linkRec(id));
   const owned = await readIndex(env, keys.ownerIndex(user.id));
   await writeIndex(
     env,

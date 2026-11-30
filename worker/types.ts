@@ -63,7 +63,16 @@ export interface AuditEntry {
   at: string;
   actorId: string;
   actorEmail: string;
-  action: "create" | "update" | "share" | "unshare" | "delete" | "reveal";
+  action:
+    | "create"
+    | "update"
+    | "share"
+    | "unshare"
+    | "delete"
+    | "reveal"
+    | "link_create"
+    | "link_delete"
+    | "link_open";
   detail: string;
 }
 
@@ -105,6 +114,8 @@ export const keys = {
   audit: (recordId: string) => `audit:${recordId}`,
   unlock: (userId: string) => `unlock:${userId}`,
   lockout: (userId: string) => `lockout:${userId}`,
+  linkRec: (recordId: string) => `linkrec:${recordId}`,
+  link: (tokenHash: string) => `link:${tokenHash}`,
 };
 
 export async function getJson<T>(kv: KVNamespace, key: string): Promise<T | null> {

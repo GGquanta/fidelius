@@ -11,6 +11,7 @@ dist/
 .DS_Store
 coverage/
 .vite/
+public/share-assets/
 .cursor/
 .agents/
 scripts/.font-cache/

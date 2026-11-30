@@ -10,6 +10,7 @@ import { FieldBlock } from "../components/FieldBlock";
 import { Modal } from "../components/Modal";
 import { Select } from "../components/Select";
 import { LoadingRegion, Skeleton } from "../components/Skeleton";
+import { TemporaryLinkCard } from "../components/TemporaryLinkCard";
 import { SensitiveUnlock } from "../components/UnlockPanel";
 import { VT } from "../fx";
 import { errorMessage, useSession } from "../session";
@@ -57,9 +58,23 @@ export function RecordDetailPage() {
   useEffect(() => {
     if (!unlocked || !id) {
       setRevealed(null);
+      setRecord((prev) => {
+        if (!prev?.link?.token) return prev;
+        const link = { ...prev.link };
+        delete link.token;
+        return { ...prev, link };
+      });
       return;
     }
     let cancelled = false;
+    void api
+      .record(id)
+      .then((result) => {
+        if (!cancelled) setRecord(result.record);
+      })
+      .catch((error) => {
+        if (!cancelled) setErr(errorMessage(error));
+      });
     void api
       .reveal(id)
       .then((result) => {
@@ -240,6 +255,18 @@ export function RecordDetailPage() {
                   })}
                 </ul>
               </section>
+            ) : null}
+            {owner ? (
+              <TemporaryLinkCard
+                recordId={id}
+                link={record.link ?? null}
+                unlocked={unlocked}
+                onChanged={() => {
+                  void load()
+                    .then(() => setAuditRevision((n) => n + 1))
+                    .catch((error) => setErr(errorMessage(error)));
+                }}
+              />
             ) : null}
             <AuditLog recordId={id} revision={auditRevision} />
           </aside>

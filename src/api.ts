@@ -276,4 +276,9 @@ export const api = {
     }),
   disableUser: (id: string) =>
     request<{ user: User }>(`/api/users/${id}/disable`, { method: "POST" }),
+  issueRecovery: (id: string, code: string) =>
+    request<{ recoveryCode: string }>(`/api/users/${id}/recovery`, {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
 };

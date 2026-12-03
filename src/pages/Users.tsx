@@ -1,7 +1,9 @@
-import { UserAdd, UserMinus } from "reicon-react";
-import { FormEvent, useEffect, useState } from "react";
+import { Check, Copy, Download, Lifebuoy, UserAdd, UserMinus } from "reicon-react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, type User, type Visitor } from "../api";
 import { Button } from "../components/Button";
+import { Modal } from "../components/Modal";
+import { OtpBoxes } from "../components/OtpBoxes";
 import { LoadingRegion, Skeleton } from "../components/Skeleton";
 import { errorMessage, useSession } from "../session";
 import { formatTime } from "../templates";
@@ -20,6 +22,53 @@ export function UsersPage() {
   const [creating, setCreating] = useState(false);
   const [provisioningEmail, setProvisioningEmail] = useState<string | null>(null);
   const [disablingId, setDisablingId] = useState<string | null>(null);
+  const [target, setTarget] = useState<User | null>(null);
+  const [stage, setStage] = useState<"confirm" | "code" | null>(null);
+  const [adminCode, setAdminCode] = useState("");
+  const [issuedCode, setIssuedCode] = useState("");
+  const [issueErr, setIssueErr] = useState("");
+  const [issuing, setIssuing] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const issuingRef = useRef(false);
+
+  function beginIssue(item: User) {
+    if (stage || issuingRef.current) return;
+    setTarget(item);
+    setAdminCode("");
+    setIssuedCode("");
+    setIssueErr("");
+    setCopied(false);
+    setStage("confirm");
+  }
+
+  function closeIssue() {
+    if (issuingRef.current) return;
+    setStage(null);
+    setTarget(null);
+    setAdminCode("");
+    setIssuedCode("");
+    setIssueErr("");
+    setCopied(false);
+  }
+
+  async function issue() {
+    if (!target || issuingRef.current || adminCode.length !== 6) return;
+    issuingRef.current = true;
+    setIssuing(true);
+    setIssueErr("");
+    try {
+      const result = await api.issueRecovery(target.id, adminCode);
+      if (!result.recoveryCode) throw new Error("没有得到恢复码");
+      setIssuedCode(result.recoveryCode);
+      setAdminCode("");
+      setStage("code");
+    } catch (error) {
+      setIssueErr(errorMessage(error));
+    } finally {
+      issuingRef.current = false;
+      setIssuing(false);
+    }
+  }
 
   async function load() {
     const result = await api.users();
@@ -155,7 +204,10 @@ export function UsersPage() {
               </ul>
             ) : null}
             <ul className={visitors.length > 0 ? "mt-0" : "mt-8"}>
-              {(users ?? []).map((item) => (
+              {(users ?? []).map((item) => {
+                const canIssue = item.status === "active" && item.id !== user?.id;
+                const canDisable = item.status !== "disabled" && item.role !== "admin";
+                return (
                 <li
                   key={item.id}
                   className="grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line py-4"
@@ -171,38 +223,181 @@ export function UsersPage() {
                       {statusLabel(item.status)}
                     </span>
                   </div>
-                  {item.status !== "disabled" && item.role !== "admin" ? (
-                    <Button
-                      type="button"
-                      tone="tertiary"
-                      className="col-start-3 row-start-1 shrink-0 whitespace-nowrap bg-sunken text-ink !px-2 !py-1"
-                      busy={disablingId === item.id}
-                      disabled={disablingId !== null}
-                      onClick={() => {
-                        if (disablingId) return;
-                        setDisablingId(item.id);
-                        void api
-                          .disableUser(item.id)
-                          .then(() => load())
-                          .catch((error) => setErr(errorMessage(error)))
-                          .finally(() => setDisablingId(null));
-                      }}
-                    >
-                      <UserMinus size={16} />
-                      停用
-                    </Button>
+                  {canIssue || canDisable ? (
+                    <div className="col-start-3 row-start-1 flex shrink-0 items-center justify-end gap-2">
+                      {canIssue ? (
+                        <Button
+                          type="button"
+                          tone="peach"
+                          className="shrink-0 whitespace-nowrap !px-2 !py-1"
+                          onClick={() => beginIssue(item)}
+                        >
+                          <Lifebuoy size={16} />
+                          签发恢复码
+                        </Button>
+                      ) : null}
+                      {canDisable ? (
+                        <Button
+                          type="button"
+                          tone="tertiary"
+                          className="shrink-0 whitespace-nowrap bg-sunken text-ink !px-2 !py-1"
+                          busy={disablingId === item.id}
+                          disabled={disablingId !== null}
+                          onClick={() => {
+                            if (disablingId) return;
+                            setDisablingId(item.id);
+                            void api
+                              .disableUser(item.id)
+                              .then(() => load())
+                              .catch((error) => setErr(errorMessage(error)))
+                              .finally(() => setDisablingId(null));
+                          }}
+                        >
+                          <UserMinus size={16} />
+                          停用
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : null}
                   <p className="col-span-2 col-start-2 row-start-2 min-w-0 truncate font-mono text-xs text-tertiary">
                     {item.email} · {formatTime(item.createdAt)}
                   </p>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </>
         )}
       </div>
+      <Modal open={stage !== null && target !== null} onClose={closeIssue} labelledBy="issue-recovery-title">
+        {target && stage === "code" ? (
+          <>
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-tile bg-peach-soft text-peach-ink">
+                <Lifebuoy size={20} />
+              </span>
+              <div className="min-w-0">
+                <h2 id="issue-recovery-title" className="text-base font-medium">
+                  交给对方
+                </h2>
+                <p className="truncate text-sm text-muted">
+                  {target.displayName} · {target.email}
+                </p>
+              </div>
+            </div>
+            <p className="mt-4 text-sm text-muted">
+              请离线交给对方。关闭后无法再查看。若还没交出去，请再签发一次。
+            </p>
+            <p className="mt-5 rounded-box bg-sunken px-3 py-3 text-center font-mono text-lg tracking-wide">
+              {issuedCode}
+            </p>
+            {issueErr ? <p className="mt-3 text-sm text-danger">{issueErr}</p> : null}
+            <div className="mt-6 flex flex-wrap justify-end gap-3">
+              <Button type="button" tone="secondary" onClick={() => downloadRecoveryCode(target.email, issuedCode)}>
+                <Download size={16} />
+                下载
+              </Button>
+              <Button
+                type="button"
+                tone="secondary"
+                onClick={() => {
+                  void navigator.clipboard.writeText(issuedCode).then(
+                    () => {
+                      setCopied(true);
+                      window.setTimeout(() => setCopied(false), 1200);
+                    },
+                    () => setIssueErr("无法复制"),
+                  );
+                }}
+              >
+                {copied ? <Check size={16} /> : <Copy size={16} />}
+                {copied ? "已复制" : "复制"}
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  toast("已交给对方");
+                  closeIssue();
+                }}
+              >
+                已交给对方
+              </Button>
+            </div>
+          </>
+        ) : target ? (
+          <>
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-tile bg-peach-soft text-peach-ink">
+                <Lifebuoy size={20} />
+              </span>
+              <div className="min-w-0">
+                <h2 id="issue-recovery-title" className="text-base font-medium">
+                  签发恢复码
+                </h2>
+                <p className="truncate text-sm text-muted">为「{target.displayName}」追加一条</p>
+              </div>
+            </div>
+            <p className="mt-4 text-sm">
+              对方已有的恢复码仍然有效。这条码只能用一次，可以开锁，也可以在个人资料里更换验证器。验证器已经丢失时，请让对方先用它更换验证器。
+            </p>
+            <p className="mt-3 text-sm text-muted">
+              明文只显示一次。再次签发会作废上一条还没用过的管理员恢复码。
+            </p>
+            <label className="mt-5 block text-xs text-muted">你的验证码</label>
+            <div className="mt-2">
+              <OtpBoxes
+                value={adminCode}
+                onChange={(value) => {
+                  setAdminCode(value);
+                  setIssueErr("");
+                }}
+                disabled={issuing}
+                invalid={Boolean(issueErr)}
+                autoFocus
+              />
+            </div>
+            {issueErr ? <p className="mt-3 text-sm text-danger">{issueErr}</p> : null}
+            <div className="mt-6 flex justify-end gap-3">
+              <Button type="button" tone="tertiary" onClick={closeIssue} disabled={issuing}>
+                取消
+              </Button>
+              <Button
+                type="button"
+                busy={issuing}
+                disabled={adminCode.length !== 6}
+                onClick={() => {
+                  void issue();
+                }}
+              >
+                <Lifebuoy size={16} />
+                签发恢复码
+              </Button>
+            </div>
+          </>
+        ) : null}
+      </Modal>
     </section>
   );
+}
+
+function downloadRecoveryCode(email: string, code: string) {
+  const body = [
+    "Fidelius 恢复码",
+    `账号：${email}`,
+    "",
+    "这条恢复码只能使用一次。请离线交给对方，不要发到聊天软件。",
+    "对方可以用它开锁，或在个人资料里用它更换验证器。",
+    "",
+    code,
+    "",
+  ].join("\n");
+  const blob = new Blob([body], { type: "text/plain;charset=utf-8" });
+  const href = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.download = "fidelius-recovery-code.txt";
+  anchor.click();
+  URL.revokeObjectURL(href);
 }
 
 function UsersSkeleton() {

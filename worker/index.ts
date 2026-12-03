@@ -39,6 +39,7 @@ import {
   getUnlockExpiresAt,
   listUsers,
   listVisitors,
+  issueMemberRecoveryCode,
   lock,
   noteVisitor,
   parseUnlockCookie,
@@ -404,6 +405,19 @@ app.post("/api/users/:id/disable", async (c) => {
   const admin = requireAdmin(c);
   const updated = await disableUser(c.env, c.req.param("id"), admin);
   return c.json({ user: publicUser(updated) });
+});
+
+app.post("/api/users/:id/recovery", async (c) => {
+  let code = "";
+  try {
+    const body = await c.req.json<{ code?: string }>();
+    code = body.code ?? "";
+  } catch {
+    code = "";
+  }
+  const admin = requireAdmin(c);
+  const recoveryCode = await issueMemberRecoveryCode(c.env, admin, c.req.param("id"), code);
+  return c.json({ recoveryCode });
 });
 
 export default {

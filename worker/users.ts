@@ -1,5 +1,5 @@
 import { decryptJson, encryptJson, importMasterKey, randomBytes, timingSafeEqual } from "./crypto";
-import { consumeRecoveryCode, countRecoveryRemaining, issueRecoveryCodes } from "./recovery";
+import { consumeRecoveryCode, countRecoveryRemaining, grantAdminRecoveryCode, issueRecoveryCodes } from "./recovery";
 import { isDevTotpBypass, newTotpSecret, otpauthUrl, verifyTotpOrBypass } from "./totp";
 import {
   ApiError,
@@ -378,6 +378,26 @@ export async function confirmResetEnroll(
   user.updatedAt = nowIso();
   await saveUser(env, user);
   return { user, recoveryCodes };
+}
+
+export async function issueMemberRecoveryCode(
+  env: Env,
+  actor: User,
+  userId: string,
+  code: string,
+): Promise<string> {
+  if (actor.id === userId) throw new ApiError(400, "validation", "不能为自己签发恢复码");
+  const user = await getUser(env, userId);
+  if (!user) throw new ApiError(404, "not_found", "用户不存在");
+  if (user.status === "disabled") throw new ApiError(403, "disabled", "账号已停用");
+  if (user.status !== "active") throw new ApiError(403, "pending_enroll", "对方尚未绑定验证器");
+  const trimmed = code.trim();
+  if (!/^\d{6}$/.test(trimmed)) throw new ApiError(400, "validation", "请填写验证码");
+  await verifyCurrentTotp(env, actor, trimmed);
+  const master = await importMasterKey(env.MASTER_KEY);
+  const recoveryCode = await grantAdminRecoveryCode(env, user.id, master);
+  await env.FIDELIUS.delete(keys.lockout(user.id));
+  return recoveryCode;
 }
 
 export async function regenerateRecoveryCodes(env: Env, user: User, code: string): Promise<string[]> {

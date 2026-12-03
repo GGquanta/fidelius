@@ -756,4 +756,163 @@ describe("fidelius api", () => {
     expect(bad.res.status).toBe(400);
     expect(bad.body.code).toBe("validation");
   });
+
+  it("lets an admin issue one recovery code after confirming their own totp", async () => {
+    const { secret: adminSecret, recoveryCodes } = await enroll(ADMIN);
+    const created = await json("/api/users", {
+      method: "POST",
+      headers: headers(ADMIN),
+      body: JSON.stringify({ email: MEMBER, displayName: "成员" }),
+    });
+    expect(created.res.status).toBe(201);
+    const memberId = (created.body.user as { id: string }).id;
+
+    async function issueFor(userId: string, code: string) {
+      return json(`/api/users/${userId}/recovery`, {
+        method: "POST",
+        headers: headers(ADMIN),
+        body: JSON.stringify({ code }),
+      });
+    }
+
+    const pendingIssue = await issueFor(memberId, await generateTotp(adminSecret));
+    expect(pendingIssue.res.status).toBe(403);
+    expect(pendingIssue.body.code).toBe("pending_enroll");
+
+    const { secret: memberSecret, recoveryCodes: memberCodes } = await enroll(MEMBER);
+    const users = await json("/api/users", { headers: headers(ADMIN) });
+    const admin = (users.body.users as { email: string; id: string }[]).find((item) => item.email === ADMIN);
+    expect(admin).toBeTruthy();
+
+    const missingCode = await issueFor(memberId, "");
+    expect(missingCode.res.status).toBe(400);
+    expect(missingCode.body.code).toBe("validation");
+
+    const wrongCode = await issueFor(memberId, "111111");
+    expect(wrongCode.res.status).toBe(400);
+    expect(wrongCode.body.code).toBe("totp_invalid");
+
+    const self = await issueFor(admin!.id, await generateTotp(adminSecret));
+    expect(self.res.status).toBe(400);
+    expect(self.body.code).toBe("validation");
+
+    const asMember = await json(`/api/users/${admin!.id}/recovery`, {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ code: "000000" }),
+    });
+    expect(asMember.res.status).toBe(403);
+    expect(asMember.body.code).toBe("forbidden");
+
+    for (let i = 0; i < 5; i += 1) {
+      const failed = await json("/api/unlock", {
+        method: "POST",
+        headers: headers(MEMBER),
+        body: JSON.stringify({ code: "111111" }),
+      });
+      expect(failed.res.status).toBe(i === 4 ? 429 : 400);
+    }
+
+    const issued = await issueFor(memberId, await generateTotp(adminSecret));
+    expect(issued.res.status).toBe(200);
+    expect(issued.res.headers.get("Set-Cookie")).toBeNull();
+    const adminMe = await json("/api/me", { headers: headers(ADMIN) });
+    expect(adminMe.body.unlocked).toBe(false);
+    const adminCode = String(issued.body.recoveryCode);
+    expect(adminCode).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+    expect(issued.body).not.toHaveProperty("recoveryCodes");
+    expect(memberCodes).not.toContain(adminCode);
+    expect(recoveryCodes).not.toContain(adminCode);
+
+    const me = await json("/api/me", { headers: headers(MEMBER) });
+    expect(me.body.recoveryRemaining).toBe(11);
+    expect(JSON.stringify(me.body)).not.toContain(adminCode);
+    const listed = await json("/api/users", { headers: headers(ADMIN) });
+    expect(JSON.stringify(listed.body)).not.toContain(adminCode);
+
+    const totpStillWorks = await json("/api/unlock", {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ code: await generateTotp(memberSecret) }),
+    });
+    expect(totpStillWorks.res.status).toBe(200);
+
+    const withAdminCode = await json("/api/unlock", {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ recoveryCode: adminCode }),
+    });
+    expect(withAdminCode.res.status).toBe(200);
+    const replay = await json("/api/unlock", {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ recoveryCode: adminCode }),
+    });
+    expect(replay.res.status).toBe(400);
+    expect(replay.body.code).toBe("totp_invalid");
+
+    const original = await json("/api/unlock", {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ recoveryCode: memberCodes[0] }),
+    });
+    expect(original.res.status).toBe(200);
+
+    const first = await issueFor(memberId, await generateTotp(adminSecret));
+    const second = await issueFor(memberId, await generateTotp(adminSecret));
+    expect(first.res.status).toBe(200);
+    expect(second.res.status).toBe(200);
+    const firstCode = String(first.body.recoveryCode);
+    const secondCode = String(second.body.recoveryCode);
+    expect(firstCode).not.toBe(secondCode);
+    const afterReissue = await json("/api/me", { headers: headers(MEMBER) });
+    expect(afterReissue.body.recoveryRemaining).toBe(10);
+
+    const staleAdmin = await json("/api/unlock", {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ recoveryCode: firstCode }),
+    });
+    expect(staleAdmin.res.status).toBe(400);
+
+    const kept = await json("/api/unlock", {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ recoveryCode: memberCodes[1] }),
+    });
+    expect(kept.res.status).toBe(200);
+
+    const reset = await json("/api/enroll/reset/start", {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ recoveryCode: secondCode }),
+    });
+    expect(reset.res.status).toBe(200);
+    const spentReset = await json("/api/unlock", {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ recoveryCode: secondCode }),
+    });
+    expect(spentReset.res.status).toBe(400);
+
+    const stillThere = await json("/api/unlock", {
+      method: "POST",
+      headers: headers(MEMBER),
+      body: JSON.stringify({ recoveryCode: memberCodes[2] }),
+    });
+    expect(stillThere.res.status).toBe(200);
+
+    const missing = await issueFor("does-not-exist", await generateTotp(adminSecret));
+    expect(missing.res.status).toBe(404);
+    expect(missing.body.code).toBe("not_found");
+
+    const disabled = await json(`/api/users/${memberId}/disable`, {
+      method: "POST",
+      headers: headers(ADMIN),
+    });
+    expect(disabled.res.status).toBe(200);
+    const afterDisable = await issueFor(memberId, await generateTotp(adminSecret));
+    expect(afterDisable.res.status).toBe(403);
+    expect(afterDisable.body.code).toBe("disabled");
+  });
 });

@@ -6,6 +6,7 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export interface RecoveryPayload {
   hashes: string[];
   generatedAt: string;
+  adminHash?: string;
 }
 
 function bytesToCrockford(bytes: Uint8Array): string {
@@ -41,12 +42,14 @@ export function isRecoveryCodeShape(input: string): boolean {
   return /^[0-9A-HJKMNP-TV-Z]{8}$/.test(normalizeRecoveryCode(input));
 }
 
+export function generateRecoveryCode(): string {
+  const raw = bytesToCrockford(randomBytes(5)).slice(0, 8);
+  return formatRecoveryCode(raw);
+}
+
 export function generateRecoveryCodes(): string[] {
   const codes = new Set<string>();
-  while (codes.size < RECOVERY_CODE_COUNT) {
-    const raw = bytesToCrockford(randomBytes(5)).slice(0, 8);
-    codes.add(formatRecoveryCode(raw));
-  }
+  while (codes.size < RECOVERY_CODE_COUNT) codes.add(generateRecoveryCode());
   return [...codes];
 }
 
@@ -67,6 +70,27 @@ export async function issueRecoveryCodes(
   const payload: RecoveryPayload = { hashes, generatedAt: nowIso() };
   await env.FIDELIUS.put(keys.recovery(userId), await encryptJson(master, payload));
   return codes;
+}
+
+export async function grantAdminRecoveryCode(env: Env, userId: string, master: CryptoKey): Promise<string> {
+  const packed = await env.FIDELIUS.get(keys.recovery(userId));
+  const payload: RecoveryPayload = packed
+    ? await decryptJson<RecoveryPayload>(master, packed)
+    : { hashes: [], generatedAt: nowIso() };
+  if (payload.adminHash) {
+    payload.hashes = payload.hashes.filter((hash) => hash !== payload.adminHash);
+  }
+  let code = "";
+  let hash = "";
+  do {
+    code = generateRecoveryCode();
+    hash = await hashRecoveryCode(userId, code);
+  } while (payload.hashes.includes(hash));
+  payload.hashes.push(hash);
+  payload.adminHash = hash;
+  payload.generatedAt = nowIso();
+  await env.FIDELIUS.put(keys.recovery(userId), await encryptJson(master, payload));
+  return code;
 }
 
 export async function countRecoveryRemaining(env: Env, userId: string, master: CryptoKey): Promise<number> {
@@ -100,7 +124,9 @@ export async function consumeRecoveryCode(
     }
   }
   if (!matched) return false;
+  const spent = payload.hashes[hit];
   payload.hashes.splice(hit, 1);
+  if (payload.adminHash && payload.adminHash === spent) delete payload.adminHash;
   if (payload.hashes.length === 0) {
     await env.FIDELIUS.delete(keys.recovery(userId));
   } else {

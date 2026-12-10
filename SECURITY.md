@@ -76,11 +76,13 @@ token 为 32 字节随机数，base64url 放在网址片段 `#` 后面。片段�
 
 创建和再次读取网址都要开锁。删除不要求开锁，以便封存后仍能收回。封存时界面丢掉已显示的网址。
 
-`status` 与 `open` 必须带 `X-Requested-With: XMLHttpRequest`，否则在作废或缩短到期时间之前拒绝。公开响应带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY`。生产环境还有 `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'`。本地开发要让 Vite 注入刷新脚本，这条 CSP 只在非 development 环境发送。说明页 HTML 不含记录内容和 token。字段用文本节点渲染。
+`status` 与 `open` 必须带 `X-Requested-With: XMLHttpRequest`，否则直接拒绝，不作废链接，也不写下打开时间。公开响应带 `Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY`。生产环境还有 `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'`。本地开发要让 Vite 注入刷新脚本，这条 CSP 只在非 development 环境发送。说明页 HTML 不含记录内容和 token。字段用文本节点渲染。
 
-阅读后销毁打开时，解密快照后先删除两个键，再返回明文。关闭时，`link` 与 `linkrec` 都还没有 `openedAt` 才算第一次解锁：先写公开快照的 `openedAt` 与此后 30 秒的 `expiresAt`，再写 `linkrec`，写完才返回明文。任一键已经有 `openedAt` 时，到期时间取两边 `expiresAt` 与较早的 `openedAt` 之后 30 秒里更早的那个，不另起 30 秒；还停在原到期时间的那一键补写成这个值。因此只读到其中一个旧值不会把窗口顺延。`POST /share/status` 使用同一个到期时间，但不开始计时。KV 的 `expirationTtl` 最短 60 秒，是否过期以对象里的 `expiresAt` 为准。
+阅读后销毁打开时，解密快照后先删除两个键，再返回明文。响应里的 `expiresAt` 是此后约 30 秒，只给当前页倒计时，不再写回 KV。
 
-30 秒清空只去掉页面上的残留，挡肩窥和往返缓存。拿到响应的人已经持有明文。KV 没有条件写入，也不是强一致：同一地点的并发双开可能都成功；两个键都还是未打开的旧值时，约 60 秒内另一次打开仍可能写成自己的 30 秒。同一地点立即生效，全球约 1 分钟内是尽力而为。不为此引入 Durable Objects。
+关闭阅读后销毁时，解锁不修改 `expiresAt`。若 `link` 或 `linkrec` 还没有 `openedAt`，补上当前时间；两边都有时保留更早的打开时间。写完才返回明文，响应里的 `expiresAt` 仍是创建时的到期时间。因此解锁不会把链接收成 30 秒，到期前可以再次打开。`POST /share/status` 返回这个到期时间，不写 `openedAt`。KV 的 `expirationTtl` 最短 60 秒，是否过期以对象里的 `expiresAt` 为准。
+
+30 秒清空只在阅读后销毁的当前页去掉残留，挡肩窥和往返缓存。关闭时，离开页面或刷新会清掉本页明文，链接留到所选日期。拿到响应的人已经持有明文。KV 没有条件写入，也不是强一致：同一地点的并发打开可能都成功。同一地点立即生效，全球约 1 分钟内是尽力而为。不为此引入 Durable Objects。
 
 ## TOTP 防爆破
 

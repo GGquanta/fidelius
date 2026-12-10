@@ -89,43 +89,19 @@ function earlierOpened(a: string | null, b: string | null): string | null {
   return a ?? b;
 }
 
-function keepDeadline(snap: LinkSnap, rec: LinkRec): { openedAt: string; expiresAt: string } | null {
-  const openedAt = earlierOpened(snap.openedAt, rec.openedAt);
-  if (!openedAt) return null;
-  let expiresAt = earlierIso(snap.expiresAt, rec.expiresAt);
-  const cap = new Date(Date.parse(openedAt) + VIEW_MS).toISOString();
-  if (Date.parse(cap) < Date.parse(expiresAt)) expiresAt = cap;
-  return { openedAt, expiresAt };
-}
-
-async function beginKeep(env: Env, snap: LinkSnap, rec: LinkRec, tokenHash: string): Promise<LinkSnap> {
-  const openedAt = nowIso();
-  const expiresAt = new Date(Date.now() + VIEW_MS).toISOString();
-  const current = { ...snap, openedAt, expiresAt };
-  const ttl = ttlFor(expiresAt);
-  await putJson(env.FIDELIUS, keys.link(tokenHash), current, { expirationTtl: ttl });
-  await putJson(env.FIDELIUS, keys.linkRec(snap.recordId), { ...rec, openedAt, expiresAt }, { expirationTtl: ttl });
-  return current;
-}
-
-async function syncKeep(
-  env: Env,
-  snap: LinkSnap,
-  rec: LinkRec,
-  tokenHash: string,
-  openedAt: string,
-  expiresAt: string,
-): Promise<LinkSnap> {
-  const ttl = ttlFor(expiresAt);
-  const current = snap.openedAt === openedAt && snap.expiresAt === expiresAt ? snap : { ...snap, openedAt, expiresAt };
-  if (current !== snap) {
-    await putJson(env.FIDELIUS, keys.link(tokenHash), current, { expirationTtl: ttl });
+async function markOpened(env: Env, snap: LinkSnap, rec: LinkRec, tokenHash: string): Promise<void> {
+  const openedAt = earlierOpened(snap.openedAt, rec.openedAt) ?? nowIso();
+  if (snap.openedAt !== openedAt) {
+    await putJson(env.FIDELIUS, keys.link(tokenHash), { ...snap, openedAt }, { expirationTtl: ttlFor(snap.expiresAt) });
   }
-  if (rec.openedAt !== openedAt || rec.expiresAt !== expiresAt) {
-    const nextRec: LinkRec = { ...rec, openedAt, expiresAt };
-    await putJson(env.FIDELIUS, keys.linkRec(snap.recordId), nextRec, { expirationTtl: ttl });
+  if (rec.openedAt !== openedAt) {
+    await putJson(
+      env.FIDELIUS,
+      keys.linkRec(snap.recordId),
+      { ...rec, openedAt },
+      { expirationTtl: ttlFor(rec.expiresAt) },
+    );
   }
-  return current;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -287,19 +263,20 @@ export async function readOwnerLink(env: Env, recordId: string, unlocked: boolea
 export async function shareLinkStatus(env: Env, token: string): Promise<{ burn: boolean; expiresAt: string }> {
   const loaded = await loadPair(env, token);
   if (!loaded) gone();
-  const settled = loaded.snap.burn ? null : keepDeadline(loaded.snap, loaded.rec);
-  if ((settled && !alive(settled.expiresAt)) || !(await usable(env, loaded.snap))) {
+  const expiresAt = earlierIso(loaded.snap.expiresAt, loaded.rec.expiresAt);
+  if (!alive(expiresAt) || !(await usable(env, loaded.snap))) {
     await purge(env, loaded.snap.recordId, loaded.tokenHash);
     gone();
   }
-  return { burn: loaded.snap.burn, expiresAt: settled?.expiresAt ?? loaded.snap.expiresAt };
+  return { burn: loaded.snap.burn, expiresAt };
 }
 
 export async function openShareLink(env: Env, token: string): Promise<OpenedLink> {
   const loaded = await loadPair(env, token);
   if (!loaded) gone();
   const { rec, snap, tokenHash } = loaded;
-  if (!(await usable(env, snap))) {
+  const expiresAt = earlierIso(snap.expiresAt, rec.expiresAt);
+  if (!alive(expiresAt) || !(await usable(env, snap))) {
     await purge(env, snap.recordId, tokenHash);
     gone();
   }
@@ -317,16 +294,8 @@ export async function openShareLink(env: Env, token: string): Promise<OpenedLink
     return publicView(snap, secrets, new Date(Date.now() + VIEW_MS).toISOString());
   }
 
-  const settled = keepDeadline(snap, rec);
-  if (settled && !alive(settled.expiresAt)) {
-    await purge(env, snap.recordId, tokenHash);
-    gone();
-  }
-  const current = settled
-    ? await syncKeep(env, snap, rec, tokenHash, settled.openedAt, settled.expiresAt)
-    : await beginKeep(env, snap, rec, tokenHash);
-
-  const secrets = await revealSnapshot(env, current);
+  await markOpened(env, snap, rec, tokenHash);
+  const secrets = await revealSnapshot(env, snap);
   await appendAudit(env, snap.recordId, {
     at: nowIso(),
     actorId: "anonymous",
@@ -334,5 +303,5 @@ export async function openShareLink(env: Env, token: string): Promise<OpenedLink
     action: "link_open",
     detail: "keep",
   });
-  return publicView(current, secrets, current.expiresAt);
+  return publicView(snap, secrets, expiresAt);
 }

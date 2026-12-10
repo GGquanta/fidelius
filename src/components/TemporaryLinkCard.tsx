@@ -117,7 +117,7 @@ export function TemporaryLinkCard({
             <Toggle checked={burn} onChange={setBurn} label="阅读后销毁" />
           </div>
           <p className="text-[12px] leading-relaxed text-tertiary">
-            打开时，对方一点解锁链接就失效。关闭时，第一次解锁前链接留到所选日期；第一次解锁后再保留 30 秒，期间可再次打开。
+            打开时，对方一点解锁链接就失效，本页再显示约 30 秒。关闭时，链接留到所选日期，期间可以多次打开。
           </p>
           <Button type="button" tone="primary" busy={busy === "create"} disabled={busy !== null} onClick={() => void create()}>
             创建链接

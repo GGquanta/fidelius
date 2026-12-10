@@ -242,12 +242,14 @@ describe("temporary links", () => {
     expect(JSON.stringify(audit.body)).not.toContain(token);
   });
 
-  it("keeps the original snapshot and shortens a non-burning link to 30 seconds", async () => {
+  it("keeps a non-burning link until its original expiry after unlock", async () => {
     const { secret } = await enroll(ADMIN);
     const { id } = await createRecord();
     const cookie = await unlock(ADMIN, secret);
     const created = await createLink(id, cookie, false, "30d");
     const token = String((created.body.link as { token: string }).token);
+    const createdExpiry = String((created.body.link as { expiresAt: string }).expiresAt);
+    expect(Date.parse(createdExpiry) - Date.now()).toBeGreaterThan(29 * 24 * 60 * 60 * 1000);
 
     const updated = await json(`/api/records/${id}`, {
       method: "PATCH",
@@ -262,6 +264,16 @@ describe("temporary links", () => {
     });
     expect(updated.res.status).toBe(200);
 
+    const status = await json("/share/status", {
+      method: "POST",
+      headers: shareHeaders(),
+      body: JSON.stringify({ token }),
+    });
+    expect(status.res.status).toBe(200);
+    expect(status.body.expiresAt).toBe(createdExpiry);
+    const before = await json(`/api/records/${id}`, { headers: { ...headers(ADMIN), Cookie: cookie } });
+    expect((before.body.record as { link: { openedAt: string | null } }).link.openedAt).toBeNull();
+
     const first = await json("/share/open", {
       method: "POST",
       headers: shareHeaders(),
@@ -270,8 +282,19 @@ describe("temporary links", () => {
     expect(first.res.status).toBe(200);
     expect(JSON.stringify(first.body)).toContain("test-password-not-real");
     expect(JSON.stringify(first.body)).not.toContain("replaced-password-not-real");
-    const deadline = String(first.body.expiresAt);
-    expect(Date.parse(deadline) - Date.now()).toBeLessThan(35_000);
+    expect(first.body.expiresAt).toBe(createdExpiry);
+
+    const hash = await hashShareToken(token);
+    const snapKey = `link:${hash}`;
+    const recKey = `linkrec:${id}`;
+    const snap = (await env.FIDELIUS.get(snapKey, "json")) as { openedAt: string | null; expiresAt: string };
+    const rec = (await env.FIDELIUS.get(recKey, "json")) as { openedAt: string | null; expiresAt: string };
+    expect(snap.expiresAt).toBe(createdExpiry);
+    expect(rec.expiresAt).toBe(createdExpiry);
+    expect(snap.openedAt).toBeTruthy();
+    const openedAt = new Date(Date.now() - 31_000).toISOString();
+    await env.FIDELIUS.put(snapKey, JSON.stringify({ ...snap, openedAt }));
+    await env.FIDELIUS.put(recKey, JSON.stringify({ ...rec, openedAt }));
 
     const second = await json("/share/open", {
       method: "POST",
@@ -279,19 +302,17 @@ describe("temporary links", () => {
       body: JSON.stringify({ token }),
     });
     expect(second.res.status).toBe(200);
-    expect(second.body.expiresAt).toBe(deadline);
+    expect(second.body.expiresAt).toBe(createdExpiry);
     expect(JSON.stringify(second.body)).toContain("test-password-not-real");
 
     const owner = await json(`/api/records/${id}`, { headers: { ...headers(ADMIN), Cookie: cookie } });
     const link = (owner.body.record as { link: { openedAt: string | null; expiresAt: string } }).link;
-    expect(link.openedAt).toBeTruthy();
-    expect(link.expiresAt).toBe(deadline);
+    expect(link.openedAt).toBe(openedAt);
+    expect(link.expiresAt).toBe(createdExpiry);
 
-    const hash = await hashShareToken(token);
-    const stored = await env.FIDELIUS.get(`link:${hash}`, "json");
-    const snap = stored as { expiresAt: string; recordId: string };
-    snap.expiresAt = new Date(Date.now() - 1000).toISOString();
-    await env.FIDELIUS.put(`link:${hash}`, JSON.stringify(snap));
+    const stored = (await env.FIDELIUS.get(snapKey, "json")) as { expiresAt: string };
+    stored.expiresAt = new Date(Date.now() - 1000).toISOString();
+    await env.FIDELIUS.put(snapKey, JSON.stringify(stored));
     const expired = await json("/share/open", {
       method: "POST",
       headers: shareHeaders(),
@@ -301,58 +322,50 @@ describe("temporary links", () => {
     expect(expired.body.code).toBe("not_found");
   });
 
-  it("keeps the earlier deadline when only one key records the first open", async () => {
+  it("does not record an open on status and backfills openedAt without moving expiry", async () => {
     const { secret } = await enroll(ADMIN);
     const { id } = await createRecord();
     const cookie = await unlock(ADMIN, secret);
     const created = await createLink(id, cookie, false, "30d");
     const token = String((created.body.link as { token: string }).token);
+    const createdExpiry = String((created.body.link as { expiresAt: string }).expiresAt);
     const opened = await json("/share/open", {
       method: "POST",
       headers: shareHeaders(),
       body: JSON.stringify({ token }),
     });
-    const deadline = String(opened.body.expiresAt);
+    expect(opened.body.expiresAt).toBe(createdExpiry);
     const hash = await hashShareToken(token);
     const snapKey = `link:${hash}`;
     const recKey = `linkrec:${id}`;
     const snap = (await env.FIDELIUS.get(snapKey, "json")) as { openedAt: string | null; expiresAt: string };
     const rec = (await env.FIDELIUS.get(recKey, "json")) as { openedAt: string | null; expiresAt: string };
-    const longExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-    await env.FIDELIUS.put(snapKey, JSON.stringify({ ...snap, openedAt: null, expiresAt: longExpiry }));
+    await env.FIDELIUS.put(snapKey, JSON.stringify({ ...snap, openedAt: null }));
     const status = await json("/share/status", {
       method: "POST",
       headers: shareHeaders(),
       body: JSON.stringify({ token }),
     });
     expect(status.res.status).toBe(200);
-    expect(status.body.expiresAt).toBe(deadline);
-    const unread = (await env.FIDELIUS.get(snapKey, "json")) as { openedAt: string | null };
+    expect(status.body.expiresAt).toBe(createdExpiry);
+    const unread = (await env.FIDELIUS.get(snapKey, "json")) as { openedAt: string | null; expiresAt: string };
     expect(unread.openedAt).toBeNull();
+    expect(unread.expiresAt).toBe(createdExpiry);
 
-    const fromRec = await json("/share/open", {
+    const again = await json("/share/open", {
       method: "POST",
       headers: shareHeaders(),
       body: JSON.stringify({ token }),
     });
-    expect(fromRec.res.status).toBe(200);
-    expect(fromRec.body.expiresAt).toBe(deadline);
+    expect(again.res.status).toBe(200);
+    expect(again.body.expiresAt).toBe(createdExpiry);
     const repairedSnap = (await env.FIDELIUS.get(snapKey, "json")) as { openedAt: string | null; expiresAt: string };
-    expect(repairedSnap.openedAt).toBeTruthy();
-    expect(repairedSnap.expiresAt).toBe(deadline);
-
-    await env.FIDELIUS.put(recKey, JSON.stringify({ ...rec, openedAt: null, expiresAt: longExpiry }));
-    const fromSnap = await json("/share/open", {
-      method: "POST",
-      headers: shareHeaders(),
-      body: JSON.stringify({ token }),
-    });
-    expect(fromSnap.res.status).toBe(200);
-    expect(fromSnap.body.expiresAt).toBe(deadline);
+    expect(repairedSnap.openedAt).toBe(rec.openedAt);
+    expect(repairedSnap.expiresAt).toBe(createdExpiry);
     const repairedRec = (await env.FIDELIUS.get(recKey, "json")) as { openedAt: string | null; expiresAt: string };
-    expect(repairedRec.openedAt).toBeTruthy();
-    expect(repairedRec.expiresAt).toBe(deadline);
+    expect(repairedRec.openedAt).toBe(rec.openedAt);
+    expect(repairedRec.expiresAt).toBe(createdExpiry);
   });
 
   it("drops the link when the record is deleted or the owner is no longer active", async () => {

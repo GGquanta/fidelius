@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Category, RecordField } from "../api";
 import { FieldBlock } from "../components/FieldBlock";
 import { LoadingRegion, Skeleton } from "../components/Skeleton";
 import { Wordmark } from "../components/Wordmark";
-import { CATEGORY_LABEL } from "../templates";
+import { CATEGORY_LABEL, formatTime } from "../templates";
 import { useToast } from "../ui";
 
 interface ShareStatus {
@@ -47,11 +47,6 @@ function remainingSeconds(expiresAt: string, now: number): number {
   return Math.max(0, Math.ceil((Date.parse(expiresAt) - now) / 1000));
 }
 
-function alreadyOpened(burn: boolean, expiresAt: string, now: number): boolean {
-  if (burn) return false;
-  return Date.parse(expiresAt) - now <= 60_000;
-}
-
 export function ShareView() {
   const toast = useToast();
   const [token, setToken] = useState(readToken);
@@ -61,6 +56,8 @@ export function ShareView() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const burnRef = useRef(true);
+  burnRef.current = Boolean(payload?.burn ?? status?.burn);
 
   useEffect(() => {
     function sync() {
@@ -78,7 +75,10 @@ export function ShareView() {
   useEffect(() => {
     function wipe() {
       setPayload(null);
-      setPhase((current) => (current === "open" ? "cleared" : current));
+      setPhase((current) => {
+        if (current !== "open") return current;
+        return burnRef.current ? "cleared" : "gate";
+      });
     }
     function onPageShow(event: PageTransitionEvent) {
       if (event.persisted) wipe();
@@ -172,7 +172,6 @@ export function ShareView() {
 
   const gateLeft = status ? remainingSeconds(status.expiresAt, now) : 0;
   const openLeft = payload ? remainingSeconds(payload.expiresAt, now) : 0;
-  const opened = status ? alreadyOpened(status.burn, status.expiresAt, now) : false;
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-[720px] flex-col px-4 py-8">
@@ -187,9 +186,7 @@ export function ShareView() {
             <p className="mt-4 max-w-[36em] text-sm leading-relaxed text-muted">
               {status.burn
                 ? "解锁后本页可再看约 30 秒，链接立即作废。刷新后内容消失。任何持有链接的人都能查看。"
-                : opened
-                  ? `链接将在 ${gateLeft} 秒后失效，期间可以再次打开。刷新后已显示的内容消失。任何持有链接的人都能查看。`
-                  : "第一次解锁后，链接只再保留 30 秒，期间可以再次打开。任何持有链接的人都能查看。"}
+                : `链接保留到 ${formatTime(status.expiresAt)}，期间可以多次解锁。刷新后已显示的内容消失。任何持有链接的人都能查看。`}
             </p>
             {error ? <p className="mt-4 text-sm text-danger">{error}</p> : null}
             <button
@@ -210,7 +207,11 @@ export function ShareView() {
             {payload.description ? (
               <p className="mt-2 max-w-[34em] text-sm leading-relaxed text-muted">{payload.description}</p>
             ) : null}
-            <p className="mt-4 font-mono text-sm text-peach-ink">还剩 {openLeft} 秒</p>
+            {payload.burn ? (
+              <p className="mt-4 font-mono text-sm text-peach-ink">还剩 {openLeft} 秒</p>
+            ) : (
+              <p className="mt-4 text-sm text-muted">到期 {formatTime(payload.expiresAt)}，期间可以再次打开。</p>
+            )}
             <div className="mt-4 divide-y divide-line">
               {payload.fields.map((field) => (
                 <FieldBlock

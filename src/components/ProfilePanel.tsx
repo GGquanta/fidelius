@@ -203,10 +203,10 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
               <p className="mt-1 font-mono text-sm">{user.email}</p>
               <p className="mt-1 text-[12px] text-tertiary">由 Access 绑定，无法在此修改</p>
 
-              {user.githubEmail ? (
+              {user.githubUsername ? (
                 <>
-                  <p className="mt-5 text-[12px] text-muted">GitHub 邮箱</p>
-                  <p className="mt-1 font-mono text-sm">{user.githubEmail}</p>
+                  <p className="mt-5 text-[12px] text-muted">GitHub 用户名</p>
+                  <p className="mt-1 font-mono text-sm">{user.githubUsername}</p>
                   <p className="mt-1 text-[12px] text-tertiary">由管理员绑定，无法在此修改</p>
                 </>
               ) : null}

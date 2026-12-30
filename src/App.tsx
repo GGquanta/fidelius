@@ -16,7 +16,7 @@ function UsersGate() {
 }
 
 function Shell() {
-  const { code, user, error, loginEmail } = useSession();
+  const { code, user, error, loginEmail, loginGithubUsername } = useSession();
 
   if (code === "loading") {
     return <SessionLoading />;
@@ -32,9 +32,11 @@ function Shell() {
       <GatePage
         title="账号尚未开通"
         body={
-          loginEmail
-            ? `当前登录邮箱是 ${loginEmail}。请联系管理员按 Access 邮箱开通，或把该邮箱绑定为 GitHub 账号。`
-            : "请联系管理员按 Access 邮箱开通，或把本次登录邮箱绑定为 GitHub 账号。"
+          loginGithubUsername
+            ? `当前 GitHub 用户名是 ${loginGithubUsername}${loginEmail ? `，登录邮箱是 ${loginEmail}` : ""}。请联系管理员绑定该用户名。`
+            : loginEmail
+              ? `当前登录邮箱是 ${loginEmail}。请联系管理员按 Access 邮箱开通。`
+              : "请联系管理员开通账号。"
         }
       />
     );

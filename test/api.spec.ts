@@ -12,6 +12,15 @@ function headers(email: string, extra?: HeadersInit): HeadersInit {
   return { "X-Test-Email": email, "Content-Type": "application/json", ...extra };
 }
 
+function githubHeaders(username: string, email = `${username}@example.com`, extra?: HeadersInit): HeadersInit {
+  return {
+    "X-Test-Email": email,
+    "X-Test-Github-Username": username,
+    "Content-Type": "application/json",
+    ...extra,
+  };
+}
+
 async function json(path: string, init?: RequestInit) {
   const res = await SELF.fetch(`https://fidelius.test${path}`, init);
   const body = await res.json<Record<string, unknown>>();
@@ -917,7 +926,7 @@ describe("fidelius api", () => {
     expect(afterDisable.body.code).toBe("disabled");
   });
 
-  it("maps a bound GitHub email to the same member", async () => {
+  it("maps a bound GitHub username to the same member", async () => {
     await enroll(ADMIN);
     const created = await json("/api/users", {
       method: "POST",
@@ -925,56 +934,64 @@ describe("fidelius api", () => {
       body: JSON.stringify({
         email: MEMBER,
         displayName: "成员",
-        githubEmail: "github-member@example.com",
+        githubUsername: "octocat-member",
       }),
     });
     expect(created.res.status).toBe(201);
     expect(created.body.user).toMatchObject({
       email: MEMBER,
-      githubEmail: "github-member@example.com",
+      githubUsername: "octocat-member",
     });
 
-    const viaGithub = await json("/api/me", { headers: headers("github-member@example.com") });
+    const viaGithub = await json("/api/me", { headers: githubHeaders("Octocat-Member") });
     expect(viaGithub.res.status).toBe(200);
-    expect(viaGithub.body.user).toMatchObject({ email: MEMBER, githubEmail: "github-member@example.com" });
+    expect(viaGithub.body.user).toMatchObject({ email: MEMBER, githubUsername: "octocat-member" });
 
     const viaAccess = await json("/api/me", { headers: headers(MEMBER) });
     expect(viaAccess.body.user).toMatchObject({ email: MEMBER, id: (created.body.user as { id: string }).id });
   });
 
-  it("lets a member enter with GitHub email equal to their Access email without a separate bind", async () => {
+  it("does not match a GitHub login by the Access email", async () => {
     await enroll(ADMIN);
     await json("/api/users", {
       method: "POST",
       headers: headers(ADMIN),
       body: JSON.stringify({ email: MEMBER, displayName: "成员" }),
     });
+    const githubSameEmail = await json("/api/me", { headers: githubHeaders("octocat-member", MEMBER) });
+    expect(githubSameEmail.res.status).toBe(403);
+    expect(githubSameEmail.body.code).toBe("not_provisioned");
+    expect(githubSameEmail.body.githubUsername).toBe("octocat-member");
+
     const me = await json("/api/me", { headers: headers(MEMBER) });
     expect(me.res.status).toBe(200);
     expect(me.body.user).toMatchObject({ email: MEMBER });
   });
 
-  it("records an unbound GitHub email as a visitor", async () => {
+  it("records an unbound GitHub username as a visitor", async () => {
     await enroll(ADMIN);
     await json("/api/users", {
       method: "POST",
       headers: headers(ADMIN),
       body: JSON.stringify({ email: MEMBER, displayName: "成员" }),
     });
-    const knock = await json("/api/me", { headers: headers("github-member@example.com") });
+    const knock = await json("/api/me", { headers: githubHeaders("octocat-member", "github-member@example.com") });
     expect(knock.res.status).toBe(403);
     expect(knock.body.code).toBe("not_provisioned");
     expect(knock.body.email).toBe("github-member@example.com");
+    expect(knock.body.githubUsername).toBe("octocat-member");
 
     const listed = await json("/api/users", { headers: headers(ADMIN) });
-    expect((listed.body.visitors as { email: string }[]).map((item) => item.email)).toContain(
-      "github-member@example.com",
+    expect(listed.body.visitors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ email: "github-member@example.com", githubUsername: "octocat-member" }),
+      ]),
     );
     const member = await json("/api/me", { headers: headers(MEMBER) });
     expect(member.body.user).toMatchObject({ email: MEMBER });
   });
 
-  it("lets an admin add, rebind, and clear a GitHub email", async () => {
+  it("lets an admin add, rebind, and clear a GitHub username", async () => {
     await enroll(ADMIN);
     const created = await json("/api/users", {
       method: "POST",
@@ -986,36 +1003,36 @@ describe("fidelius api", () => {
     const bound = await json(`/api/users/${memberId}/github`, {
       method: "POST",
       headers: headers(ADMIN),
-      body: JSON.stringify({ githubEmail: "github-member@example.com" }),
+      body: JSON.stringify({ githubUsername: "https://github.com/Octocat-Member" }),
     });
     expect(bound.res.status).toBe(200);
-    expect(bound.body.user).toMatchObject({ githubEmail: "github-member@example.com" });
-    expect((await json("/api/me", { headers: headers("github-member@example.com") })).body.user).toMatchObject({
+    expect(bound.body.user).toMatchObject({ githubUsername: "octocat-member" });
+    expect((await json("/api/me", { headers: githubHeaders("octocat-member") })).body.user).toMatchObject({
       email: MEMBER,
     });
 
     const rebound = await json(`/api/users/${memberId}/github`, {
       method: "POST",
       headers: headers(ADMIN),
-      body: JSON.stringify({ githubEmail: "github-next@example.com" }),
+      body: JSON.stringify({ githubUsername: "@octocat-next" }),
     });
-    expect(rebound.body.user).toMatchObject({ githubEmail: "github-next@example.com" });
-    expect((await json("/api/me", { headers: headers("github-member@example.com") })).body.code).toBe("not_provisioned");
-    expect((await json("/api/me", { headers: headers("github-next@example.com") })).body.user).toMatchObject({
+    expect(rebound.body.user).toMatchObject({ githubUsername: "octocat-next" });
+    expect((await json("/api/me", { headers: githubHeaders("octocat-member") })).body.code).toBe("not_provisioned");
+    expect((await json("/api/me", { headers: githubHeaders("octocat-next") })).body.user).toMatchObject({
       email: MEMBER,
     });
 
     const cleared = await json(`/api/users/${memberId}/github`, {
       method: "POST",
       headers: headers(ADMIN),
-      body: JSON.stringify({ githubEmail: "" }),
+      body: JSON.stringify({ githubUsername: "" }),
     });
-    expect(cleared.body.user).toMatchObject({ githubEmail: null });
-    expect((await json("/api/me", { headers: headers("github-next@example.com") })).body.code).toBe("not_provisioned");
+    expect(cleared.body.user).toMatchObject({ githubUsername: null });
+    expect((await json("/api/me", { headers: githubHeaders("octocat-next") })).body.code).toBe("not_provisioned");
     expect((await json("/api/me", { headers: headers(MEMBER) })).body.user).toMatchObject({ email: MEMBER });
   });
 
-  it("rejects GitHub email conflicts across both namespaces", async () => {
+  it("rejects a GitHub username already bound to another member", async () => {
     await enroll(ADMIN);
     await json("/api/users", {
       method: "POST",
@@ -1023,7 +1040,7 @@ describe("fidelius api", () => {
       body: JSON.stringify({
         email: MEMBER,
         displayName: "成员",
-        githubEmail: "github-member@example.com",
+        githubUsername: "octocat-member",
       }),
     });
     const other = await json("/api/users", {
@@ -1036,65 +1053,13 @@ describe("fidelius api", () => {
     const sameGithub = await json(`/api/users/${otherId}/github`, {
       method: "POST",
       headers: headers(ADMIN),
-      body: JSON.stringify({ githubEmail: "github-member@example.com" }),
+      body: JSON.stringify({ githubUsername: "octocat-member" }),
     });
     expect(sameGithub.res.status).toBe(400);
     expect(sameGithub.body.code).toBe("validation");
-
-    const githubAsAccess = await json("/api/users", {
-      method: "POST",
-      headers: headers(ADMIN),
-      body: JSON.stringify({ email: "github-member@example.com", displayName: "冲突" }),
-    });
-    expect(githubAsAccess.res.status).toBe(400);
-    expect(githubAsAccess.body.code).toBe("validation");
-
-    await env.FIDELIUS.put(
-      "meta:visitors",
-      JSON.stringify({
-        items: [
-          {
-            email: "github-member@example.com",
-            firstSeenAt: "2026-01-01T00:00:00.000Z",
-            lastSeenAt: "2026-01-01T00:00:00.000Z",
-          },
-        ],
-      }),
-    );
-    const provisionConflict = await json("/api/users/provision", {
-      method: "POST",
-      headers: headers(ADMIN),
-      body: JSON.stringify({ email: "github-member@example.com" }),
-    });
-    expect(provisionConflict.res.status).toBe(400);
-    expect(provisionConflict.body.code).toBe("validation");
-    const afterProvision = await json("/api/users", { headers: headers(ADMIN) });
-    expect((afterProvision.body.users as { email: string }[]).some((item) => item.email === "github-member@example.com")).toBe(
-      false,
-    );
-
-    const accessAsGithub = await json(`/api/users/${otherId}/github`, {
-      method: "POST",
-      headers: headers(ADMIN),
-      body: JSON.stringify({ githubEmail: MEMBER }),
-    });
-    expect(accessAsGithub.res.status).toBe(400);
-    expect(accessAsGithub.body.code).toBe("validation");
   });
 
-  it("allows the same person to use one email for Access and GitHub", async () => {
-    await enroll(ADMIN);
-    const created = await json("/api/users", {
-      method: "POST",
-      headers: headers(ADMIN),
-      body: JSON.stringify({ email: MEMBER, displayName: "成员", githubEmail: MEMBER }),
-    });
-    expect(created.res.status).toBe(201);
-    expect(created.body.user).toMatchObject({ email: MEMBER, githubEmail: MEMBER });
-    expect((await json("/api/me", { headers: headers(MEMBER) })).body.user).toMatchObject({ email: MEMBER });
-  });
-
-  it("binds a visitor GitHub email to an existing member", async () => {
+  it("binds a visitor GitHub username to an existing member", async () => {
     await enroll(ADMIN);
     const created = await json("/api/users", {
       method: "POST",
@@ -1102,33 +1067,33 @@ describe("fidelius api", () => {
       body: JSON.stringify({ email: MEMBER, displayName: "成员" }),
     });
     const memberId = (created.body.user as { id: string }).id;
-    await json("/api/me", { headers: headers("github-member@example.com") });
+    await json("/api/me", { headers: githubHeaders("octocat-member") });
 
     const bound = await json("/api/users/bind-github", {
       method: "POST",
       headers: headers(ADMIN),
-      body: JSON.stringify({ email: "github-member@example.com", userId: memberId }),
+      body: JSON.stringify({ githubUsername: "octocat-member", userId: memberId }),
     });
     expect(bound.res.status).toBe(200);
-    expect(bound.body.user).toMatchObject({ email: MEMBER, githubEmail: "github-member@example.com" });
+    expect(bound.body.user).toMatchObject({ email: MEMBER, githubUsername: "octocat-member" });
 
     const listed = await json("/api/users", { headers: headers(ADMIN) });
-    expect((listed.body.visitors as { email: string }[]).map((item) => item.email)).not.toContain(
-      "github-member@example.com",
+    expect((listed.body.visitors as { githubUsername?: string }[]).map((item) => item.githubUsername)).not.toContain(
+      "octocat-member",
     );
-    expect((await json("/api/me", { headers: headers("github-member@example.com") })).body.user).toMatchObject({
+    expect((await json("/api/me", { headers: githubHeaders("octocat-member") })).body.user).toMatchObject({
       email: MEMBER,
     });
   });
 
-  it("provisions a visitor with a different Access email and stores the GitHub email", async () => {
+  it("provisions a GitHub visitor with an Access email and stores the username", async () => {
     await enroll(ADMIN);
-    await json("/api/me", { headers: headers("github-member@example.com") });
+    await json("/api/me", { headers: githubHeaders("octocat-member") });
     const created = await json("/api/users/provision-github", {
       method: "POST",
       headers: headers(ADMIN),
       body: JSON.stringify({
-        email: "github-member@example.com",
+        githubUsername: "octocat-member",
         accessEmail: MEMBER,
         displayName: "成员",
       }),
@@ -1136,10 +1101,10 @@ describe("fidelius api", () => {
     expect(created.res.status).toBe(201);
     expect(created.body.user).toMatchObject({
       email: MEMBER,
-      githubEmail: "github-member@example.com",
+      githubUsername: "octocat-member",
       status: "pending_enroll",
     });
-    expect((await json("/api/me", { headers: headers("github-member@example.com") })).body.user).toMatchObject({
+    expect((await json("/api/me", { headers: githubHeaders("octocat-member") })).body.user).toMatchObject({
       email: MEMBER,
     });
     expect((await json("/api/me", { headers: headers(MEMBER) })).body.user).toMatchObject({ email: MEMBER });
@@ -1154,10 +1119,22 @@ describe("fidelius api", () => {
       body: JSON.stringify({ email: STRANGER }),
     });
     expect(provisioned.res.status).toBe(201);
-    expect(provisioned.body.user).toMatchObject({ email: STRANGER, githubEmail: null, status: "pending_enroll" });
+    expect(provisioned.body.user).toMatchObject({ email: STRANGER, githubUsername: null, status: "pending_enroll" });
   });
 
-  it("forbids members from binding or changing GitHub emails", async () => {
+  it("rejects one-click provision for a GitHub visitor", async () => {
+    await enroll(ADMIN);
+    await json("/api/me", { headers: githubHeaders("octocat-member", "github-member@example.com") });
+    const provisioned = await json("/api/users/provision", {
+      method: "POST",
+      headers: headers(ADMIN),
+      body: JSON.stringify({ email: "github-member@example.com" }),
+    });
+    expect(provisioned.res.status).toBe(400);
+    expect(provisioned.body.code).toBe("validation");
+  });
+
+  it("forbids members from binding or changing GitHub usernames", async () => {
     await enroll(ADMIN);
     const created = await json("/api/users", {
       method: "POST",
@@ -1166,12 +1143,12 @@ describe("fidelius api", () => {
     });
     const memberId = (created.body.user as { id: string }).id;
     await enroll(MEMBER);
-    await json("/api/me", { headers: headers("github-member@example.com") });
+    await json("/api/me", { headers: githubHeaders("octocat-member") });
 
     const bind = await json("/api/users/bind-github", {
       method: "POST",
       headers: headers(MEMBER),
-      body: JSON.stringify({ email: "github-member@example.com", userId: memberId }),
+      body: JSON.stringify({ githubUsername: "octocat-member", userId: memberId }),
     });
     expect(bind.res.status).toBe(403);
     expect(bind.body.code).toBe("forbidden");
@@ -1179,7 +1156,7 @@ describe("fidelius api", () => {
     const change = await json(`/api/users/${memberId}/github`, {
       method: "POST",
       headers: headers(MEMBER),
-      body: JSON.stringify({ githubEmail: "github-member@example.com" }),
+      body: JSON.stringify({ githubUsername: "octocat-member" }),
     });
     expect(change.res.status).toBe(403);
     expect(change.body.code).toBe("forbidden");
@@ -1188,7 +1165,7 @@ describe("fidelius api", () => {
       method: "POST",
       headers: headers(MEMBER),
       body: JSON.stringify({
-        email: "github-member@example.com",
+        githubUsername: "octocat-member",
         accessEmail: STRANGER,
         displayName: "访客",
       }),
@@ -1197,7 +1174,7 @@ describe("fidelius api", () => {
     expect(provisionGithub.body.code).toBe("forbidden");
   });
 
-  it("keeps a disabled member GitHub email occupied and rejects rebinding", async () => {
+  it("keeps a disabled member GitHub username occupied and rejects rebinding", async () => {
     await enroll(ADMIN);
     const created = await json("/api/users", {
       method: "POST",
@@ -1205,7 +1182,7 @@ describe("fidelius api", () => {
       body: JSON.stringify({
         email: MEMBER,
         displayName: "成员",
-        githubEmail: "github-member@example.com",
+        githubUsername: "octocat-member",
       }),
     });
     const memberId = (created.body.user as { id: string }).id;
@@ -1216,14 +1193,14 @@ describe("fidelius api", () => {
     });
     expect(disabled.res.status).toBe(200);
 
-    const login = await json("/api/me", { headers: headers("github-member@example.com") });
+    const login = await json("/api/me", { headers: githubHeaders("octocat-member") });
     expect(login.res.status).toBe(403);
     expect(login.body.code).toBe("disabled");
 
     const rebind = await json(`/api/users/${memberId}/github`, {
       method: "POST",
       headers: headers(ADMIN),
-      body: JSON.stringify({ githubEmail: "github-next@example.com" }),
+      body: JSON.stringify({ githubUsername: "octocat-next" }),
     });
     expect(rebind.res.status).toBe(403);
     expect(rebind.body.code).toBe("disabled");
@@ -1234,14 +1211,14 @@ describe("fidelius api", () => {
       body: JSON.stringify({
         email: "other@example.com",
         displayName: "另一人",
-        githubEmail: "github-member@example.com",
+        githubUsername: "octocat-member",
       }),
     });
     expect(other.res.status).toBe(400);
   });
 
-  it("does not bootstrap admin from a GitHub email", async () => {
-    const knock = await json("/api/me", { headers: headers("github-admin@example.com") });
+  it("does not bootstrap admin from a GitHub login", async () => {
+    const knock = await json("/api/me", { headers: githubHeaders("octocat-admin", ADMIN) });
     expect(knock.res.status).toBe(403);
     expect(knock.body.code).toBe("not_provisioned");
 
@@ -1257,36 +1234,36 @@ describe("fidelius api", () => {
       body: JSON.stringify({
         email: MEMBER,
         displayName: "成员",
-        githubEmail: "github-member@example.com",
+        githubUsername: "octocat-member",
       }),
     });
     const memberId = (created.body.user as { id: string }).id;
 
-    await env.FIDELIUS.put("user:github:github-member@example.com", JSON.stringify({ userId: "missing-user" }));
-    expect((await json("/api/me", { headers: headers("github-member@example.com") })).body.code).toBe("not_provisioned");
+    await env.FIDELIUS.put("user:github:octocat-member", JSON.stringify({ userId: "missing-user" }));
+    expect((await json("/api/me", { headers: githubHeaders("octocat-member") })).body.code).toBe("not_provisioned");
 
-    await env.FIDELIUS.put("user:github:github-member@example.com", JSON.stringify({ userId: memberId }));
-    const raw = (await env.FIDELIUS.get(`user:${memberId}`, "json")) as { githubEmail?: string };
-    await env.FIDELIUS.put(`user:${memberId}`, JSON.stringify({ ...raw, githubEmail: "other-github@example.com" }));
-    expect((await json("/api/me", { headers: headers("github-member@example.com") })).body.code).toBe("not_provisioned");
+    await env.FIDELIUS.put("user:github:octocat-member", JSON.stringify({ userId: memberId }));
+    const raw = (await env.FIDELIUS.get(`user:${memberId}`, "json")) as { githubUsername?: string };
+    await env.FIDELIUS.put(`user:${memberId}`, JSON.stringify({ ...raw, githubUsername: "other-octocat" }));
+    expect((await json("/api/me", { headers: githubHeaders("octocat-member") })).body.code).toBe("not_provisioned");
   });
 
-  it("removes a visitor when that GitHub email is added on a member", async () => {
+  it("removes a visitor when that GitHub username is added on a member", async () => {
     await enroll(ADMIN);
-    await json("/api/me", { headers: headers("github-member@example.com") });
+    await json("/api/me", { headers: githubHeaders("octocat-member") });
     const created = await json("/api/users", {
       method: "POST",
       headers: headers(ADMIN),
       body: JSON.stringify({
         email: MEMBER,
         displayName: "成员",
-        githubEmail: "github-member@example.com",
+        githubUsername: "octocat-member",
       }),
     });
     expect(created.res.status).toBe(201);
     const listed = await json("/api/users", { headers: headers(ADMIN) });
-    expect((listed.body.visitors as { email: string }[]).map((item) => item.email)).not.toContain(
-      "github-member@example.com",
+    expect((listed.body.visitors as { githubUsername?: string }[]).map((item) => item.githubUsername)).not.toContain(
+      "octocat-member",
     );
   });
 
@@ -1298,35 +1275,35 @@ describe("fidelius api", () => {
       body: JSON.stringify({
         email: MEMBER,
         displayName: "成员",
-        githubEmail: "github-member@example.com",
+        githubUsername: "octocat-member",
       }),
     });
-    expect(created.body.user).toMatchObject({ githubEmail: "github-member@example.com" });
+    expect(created.body.user).toMatchObject({ githubUsername: "octocat-member" });
     const { secret: memberSecret } = await enroll(MEMBER);
 
     const knock = await json("/api/me", { headers: headers(STRANGER) });
     expect(knock.body.email).toBe(STRANGER);
 
-    const me = await json("/api/me", { headers: headers("github-member@example.com") });
-    expect(me.body.user).toMatchObject({ email: MEMBER, githubEmail: "github-member@example.com" });
+    const me = await json("/api/me", { headers: githubHeaders("octocat-member") });
+    expect(me.body.user).toMatchObject({ email: MEMBER, githubUsername: "octocat-member" });
 
     const memberList = await json("/api/users", { headers: headers(MEMBER) });
     expect(memberList.body.users).toEqual(
       expect.arrayContaining([expect.objectContaining({ email: ADMIN })]),
     );
-    expect(JSON.stringify(memberList.body.users)).not.toContain("githubEmail");
+    expect(JSON.stringify(memberList.body.users)).not.toContain("githubUsername");
 
     const adminList = await json("/api/users", { headers: headers(ADMIN) });
     expect(adminList.body.users).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ email: MEMBER, githubEmail: "github-member@example.com" }),
+        expect.objectContaining({ email: MEMBER, githubUsername: "octocat-member" }),
       ]),
     );
 
-    const unlocked = await unlock("github-member@example.com", memberSecret);
+    const unlocked = await unlock(MEMBER, memberSecret);
     const record = await json("/api/records", {
       method: "POST",
-      headers: { ...headers("github-member@example.com"), Cookie: unlocked.cookie.split(";")[0] },
+      headers: { ...githubHeaders("octocat-member"), Cookie: unlocked.cookie.split(";")[0] },
       body: JSON.stringify({
         title: "github-login-note",
         description: "",
@@ -1336,7 +1313,7 @@ describe("fidelius api", () => {
     });
     expect(record.res.status).toBe(201);
     const detail = await json(`/api/records/${(record.body.record as { id: string }).id}/audit`, {
-      headers: headers("github-member@example.com"),
+      headers: githubHeaders("octocat-member"),
     });
     expect((detail.body.entries as { actorEmail: string }[])[0]?.actorEmail).toBe(MEMBER);
     expect(secret).toBeTruthy();

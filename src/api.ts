@@ -18,7 +18,7 @@ export type UserStatus = "pending_enroll" | "active" | "disabled";
 export interface User {
   id: string;
   email: string;
-  githubEmail?: string | null;
+  githubUsername?: string | null;
   displayName: string;
   role: UserRole;
   status: UserStatus;
@@ -72,6 +72,7 @@ export interface AuditEntry {
 
 export interface Visitor {
   email: string;
+  githubUsername?: string;
   firstSeenAt: string;
   lastSeenAt: string;
 }
@@ -80,12 +81,14 @@ export class ApiClientError extends Error {
   code: string;
   status: number;
   email?: string;
+  githubUsername?: string;
 
-  constructor(message: string, code: string, status: number, email?: string) {
+  constructor(message: string, code: string, status: number, email?: string, githubUsername?: string) {
     super(message);
     this.code = code;
     this.status = status;
     this.email = email;
+    this.githubUsername = githubUsername;
   }
 }
 
@@ -134,7 +137,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       }
       throw new ApiClientError("请求失败", "error", res.status);
     }
-    let body: { error?: string; code?: string; email?: string } & T;
+    let body: { error?: string; code?: string; email?: string; githubUsername?: string | null } & T;
     try {
       body = (await res.json()) as { error?: string; code?: string } & T;
     } catch {
@@ -153,6 +156,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         body.code ?? "error",
         res.status,
         typeof body.email === "string" ? body.email : undefined,
+        typeof body.githubUsername === "string" ? body.githubUsername : undefined,
       );
     }
     return body;
@@ -179,6 +183,7 @@ export function getMe() {
       return {
         user: null,
         email: error.email ?? "",
+        githubUsername: error.githubUsername ?? "",
         unlocked: false,
         unlockExpiresAt: null,
         recoveryRemaining: 0,
@@ -276,30 +281,30 @@ export const api = {
       limit?: number;
       occupied?: number;
     }>("/api/users"),
-  createUser: (email: string, displayName: string, githubEmail?: string) =>
+  createUser: (email: string, displayName: string, githubUsername?: string) =>
     request<{ user: User }>("/api/users", {
       method: "POST",
-      body: JSON.stringify({ email, displayName, githubEmail }),
+      body: JSON.stringify({ email, displayName, githubUsername }),
     }),
   provisionUser: (email: string) =>
     request<{ user: User }>("/api/users/provision", {
       method: "POST",
       body: JSON.stringify({ email }),
     }),
-  bindGithub: (email: string, userId: string) =>
+  bindGithub: (githubUsername: string, userId: string) =>
     request<{ user: User }>("/api/users/bind-github", {
       method: "POST",
-      body: JSON.stringify({ email, userId }),
+      body: JSON.stringify({ githubUsername, userId }),
     }),
-  provisionGithub: (email: string, accessEmail: string, displayName: string) =>
+  provisionGithub: (githubUsername: string, accessEmail: string, displayName: string) =>
     request<{ user: User }>("/api/users/provision-github", {
       method: "POST",
-      body: JSON.stringify({ email, accessEmail, displayName }),
+      body: JSON.stringify({ githubUsername, accessEmail, displayName }),
     }),
-  setGithubEmail: (id: string, githubEmail: string) =>
+  setGithubUsername: (id: string, githubUsername: string) =>
     request<{ user: User }>(`/api/users/${id}/github`, {
       method: "POST",
-      body: JSON.stringify({ githubEmail }),
+      body: JSON.stringify({ githubUsername }),
     }),
   disableUser: (id: string) =>
     request<{ user: User }>(`/api/users/${id}/disable`, { method: "POST" }),

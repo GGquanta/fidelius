@@ -22,7 +22,9 @@
 
 ## Access
 
-生产环境必须启用 Cloudflare Access。Worker 优先使用 `ctx.access.getIdentity()` 读取邮箱。启用 Static Assets 时，内部 router **不会**把 `ctx.access` 传给用户 Worker；此时必须校验 Access JWT：优先读请求头 `Cf-Access-Jwt-Assertion`，请求头缺失时再读 Cookie `CF_Authorization`。用 JWT 的 `iss`（须为 `https://<team>.cloudflareaccess.com`）拉 JWKS，校验签名后再取 `email`。JWT 已通过校验但没有 `email` 时，用同一枚已校验令牌请求 `https://<team>.cloudflareaccess.com/cdn-cgi/access/get-identity`，只采用返回的 `email`。不要信任未校验的 Cookie、请求头或 `cf-access-authenticated-user-email`。
+生产环境必须启用 Cloudflare Access。Worker 优先使用 `ctx.access.getIdentity()` 读取身份。启用 Static Assets 时，内部 router **不会**把 `ctx.access` 传给用户 Worker；此时必须校验 Access JWT：优先读请求头 `Cf-Access-Jwt-Assertion`，请求头缺失时再读 Cookie `CF_Authorization`。用 JWT 的 `iss`（须为 `https://<team>.cloudflareaccess.com`）拉 JWKS，校验签名。JWT 通过校验后，用同一枚令牌请求 `https://<team>.cloudflareaccess.com/cdn-cgi/access/get-identity`，读取 `email`、`idp`、`name` 与 GitHub 账号 `id`。JWT 里没有 `email` 时，采用 get-identity 的 `email`。不要信任未校验的 Cookie、请求头或 `cf-access-authenticated-user-email`。
+
+GitHub 登录以 get-identity 的 `idp.type === "github"` 判定。用户名优先从身份字段与 `name`（常见形态为 `用户名 (显示名)`）解析；解析不到且存在数字账号 `id` 时，向 `https://api.github.com/user/{id}` 读取当前 `login`。读不到用户名则拒绝按 GitHub 认人。GitHub 登录只按用户名匹配，不按 Access 返回的邮箱匹配。
 
 `TEAM_DOMAIN` 与 `ACCESS_AUD` 为可选普通 var。未配置时仍按 JWT 自身的 `iss` 校验；若配置了则必须与令牌一致。不要把它们做成 Secret。
 
@@ -30,9 +32,9 @@
 
 前端 `/api/*` 请求带 `X-Requested-With: XMLHttpRequest`，让 Access 在会话过期时对 AJAX 返回 401，而不是把 `fetch` 重定向到登录页。已进入应用后的 401 无业务码或 `unauthenticated` 会换成门禁页并整页刷新；`unlock_required` 仍走开锁，不重新登录。
 
-登录邮箱先匹配 `user:email:{email}`，未命中再匹配 `user:github:{email}`。GitHub 索引未命中、指向的用户不存在、或该用户的 `githubEmail` 与登录邮箱不一致时，视为未开通。不按 GitHub 用户名认人，也不按登录方式认人。两个命名空间交叉唯一：某人的 GitHub 邮箱不能等于另一人的 Access 邮箱。添加成员、开通、绑定都要同时检查两个索引。
+邮箱登录只匹配 `user:email:{email}`。GitHub 登录只匹配 `user:github:{username}`。GitHub 索引未命中、指向的用户不存在、或该用户的 `githubUsername` 与本次用户名不一致时，视为未开通。GitHub 用户名在成员间唯一。添加成员、绑定、改绑都要检查该索引。
 
-未登记邮箱返回 `{ code: "not_provisioned" }`。`GET /api/me` 同时把该 Access 返回的邮箱写入访客列表，供管理员在团队页开通或绑定为 GitHub 邮箱。访客不是用户：不占 20 人名额、不能开锁、不能读记录。访客列表仅管理员可见。
+未登记身份返回 `{ code: "not_provisioned" }`。`GET /api/me` 把邮箱访客或 GitHub 用户名访客写入访客列表，供管理员在团队页开通或绑定。访客不是用户：不占 20 人名额、不能开锁、不能读记录。访客列表仅管理员可见。
 
 ## 信封加密
 

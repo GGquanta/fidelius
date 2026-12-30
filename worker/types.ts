@@ -28,7 +28,7 @@ export type FieldType = "text" | "secret" | "multiline";
 export interface User {
   id: string;
   email: string;
-  githubEmail?: string;
+  githubUsername?: string;
   displayName: string;
   role: UserRole;
   status: UserStatus;
@@ -79,6 +79,7 @@ export interface AuditEntry {
 
 export interface Visitor {
   email: string;
+  githubUsername?: string;
   firstSeenAt: string;
   lastSeenAt: string;
 }
@@ -106,7 +107,7 @@ export const keys = {
   visitorsMeta: "meta:visitors",
   user: (id: string) => `user:${id}`,
   userEmail: (email: string) => `user:email:${email}`,
-  userGithub: (email: string) => `user:github:${email}`,
+  userGithub: (username: string) => `user:github:${username}`,
   totp: (userId: string) => `totp:${userId}`,
   enroll: (userId: string) => `enroll:${userId}`,
   recovery: (userId: string) => `recovery:${userId}`,

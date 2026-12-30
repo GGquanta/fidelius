@@ -19,7 +19,7 @@ export function UsersPage() {
   const [occupied, setOccupied] = useState(0);
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [githubEmail, setGithubEmail] = useState("");
+  const [githubUsername, setGithubUsername] = useState("");
   const [err, setErr] = useState("");
   const [creating, setCreating] = useState(false);
   const [provisioningEmail, setProvisioningEmail] = useState<string | null>(null);
@@ -105,10 +105,10 @@ export function UsersPage() {
     setCreating(true);
     setErr("");
     try {
-      await api.createUser(email, displayName, githubEmail.trim() || undefined);
+      await api.createUser(email, displayName, githubUsername.trim() || undefined);
       setEmail("");
       setDisplayName("");
-      setGithubEmail("");
+      setGithubUsername("");
       await load();
       toast("已添加，等待对方绑定验证器");
     } catch (error) {
@@ -145,16 +145,17 @@ export function UsersPage() {
 
   async function submitBind() {
     if (!bindVisitor || !bindUserId || bindBusy) return;
-    const current = bindTarget?.githubEmail ?? "";
-    if (current && current !== bindVisitor.email && !bindConfirm) {
+    const current = bindTarget?.githubUsername ?? "";
+    const visitorUsername = bindVisitor.githubUsername ?? "";
+    if (current && current !== visitorUsername && !bindConfirm) {
       setBindConfirm(true);
       return;
     }
     setBindBusy(true);
     setBindErr("");
     try {
-      await api.bindGithub(bindVisitor.email, bindUserId);
-      toast("已绑定 GitHub 邮箱");
+      await api.bindGithub(visitorUsername, bindUserId);
+      toast("已绑定 GitHub 用户名");
       closeBind();
       await load();
       if (bindUserId === user?.id) await refresh();
@@ -171,7 +172,7 @@ export function UsersPage() {
     setProvisionGithubBusy(true);
     setProvisionGithubErr("");
     try {
-      await api.provisionGithub(provisionGithubVisitor.email, provisionAccessEmail, provisionDisplayName);
+      await api.provisionGithub(provisionGithubVisitor.githubUsername ?? "", provisionAccessEmail, provisionDisplayName);
       toast("已开通，等待对方绑定验证器");
       closeProvisionGithub();
       await load();
@@ -186,7 +187,7 @@ export function UsersPage() {
     event.preventDefault();
     if (!githubTarget || githubBusy) return;
     const next = githubDraft.trim();
-    const current = githubTarget.githubEmail ?? "";
+    const current = githubTarget.githubUsername ?? "";
     if (current && next && next.toLowerCase() !== current && !githubConfirm) {
       setGithubConfirm(true);
       return;
@@ -194,8 +195,8 @@ export function UsersPage() {
     setGithubBusy(true);
     setGithubErr("");
     try {
-      await api.setGithubEmail(githubTarget.id, next);
-      toast(next ? "已保存 GitHub 邮箱" : "已清空 GitHub 邮箱");
+      await api.setGithubUsername(githubTarget.id, next);
+      toast(next ? "已保存 GitHub 用户名" : "已清空 GitHub 用户名");
       closeGithub();
       await load();
       if (githubTarget.id === user?.id) await refresh();
@@ -256,10 +257,11 @@ export function UsersPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs text-muted">GitHub 邮箱（可选）</label>
+                <label className="block text-xs text-muted">GitHub 用户名（可选）</label>
                 <input
-                  value={githubEmail}
-                  onChange={(e) => setGithubEmail(e.target.value)}
+                  value={githubUsername}
+                  onChange={(e) => setGithubUsername(e.target.value)}
+                  placeholder="用户名或主页"
                   disabled={creating}
                   className="mt-2 h-10 w-full rounded-box border border-line-strong bg-canvas px-3 text-sm leading-none outline-none focus:border-accent"
                 />
@@ -273,24 +275,31 @@ export function UsersPage() {
             {visitors.length > 0 ? (
               <>
                 <p className="mt-8 text-sm text-muted">
-                  若该邮箱来自 GitHub 登录，请使用「绑定」或「用其他邮箱开通」。直接「开通」会把该邮箱写成以后不能改的 Access 邮箱。
+                  邮箱访客可直接开通。GitHub 访客请使用「绑定」或「用 Access 邮箱开通」。
                 </p>
                 <ul className="mt-4">
-                {visitors.map((item) => (
+                {visitors.map((item) => {
+                  const githubVisitor = Boolean(item.githubUsername);
+                  const label = githubVisitor ? item.githubUsername ?? "" : item.email;
+                  return (
                   <li
-                    key={item.email}
+                    key={githubVisitor ? `github:${item.githubUsername}` : item.email}
                     className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-t border-line py-4 md:grid-cols-[2.25rem_minmax(0,1fr)_auto]"
                   >
                     <span className="row-start-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sunken text-sm text-muted">
-                      {item.email.slice(0, 1).toUpperCase()}
+                      {label.slice(0, 1).toUpperCase()}
                     </span>
                     <div className="col-start-2 row-start-1 flex min-w-0 items-center gap-2">
-                      <p className="min-w-0 truncate font-mono text-sm">{item.email}</p>
+                      <p className="min-w-0 truncate font-mono text-sm">
+                        {label}
+                        {githubVisitor && item.email ? ` · ${item.email}` : ""}
+                      </p>
                       <span className="inline-flex shrink-0 whitespace-nowrap rounded-box bg-sunken px-2 py-0.5 text-xs text-muted">
                         未开通
                       </span>
                     </div>
                     <div className="col-span-2 col-start-1 row-start-2 flex flex-wrap justify-end gap-2 md:col-span-1 md:col-start-3 md:row-start-1">
+                    {githubVisitor ? null : (
                     <Button
                       type="button"
                       tone="accent"
@@ -314,6 +323,9 @@ export function UsersPage() {
                       <UserAdd size={16} />
                       开通
                     </Button>
+                    )}
+                    {githubVisitor ? (
+                    <>
                     <Button
                       type="button"
                       tone="secondary"
@@ -339,14 +351,17 @@ export function UsersPage() {
                         setProvisionGithubErr("");
                       }}
                     >
-                      用其他邮箱开通
+                      用 Access 邮箱开通
                     </Button>
+                    </>
+                    ) : null}
                     </div>
                     <p className="col-span-2 col-start-1 row-start-3 min-w-0 truncate font-mono text-xs text-tertiary md:col-start-2 md:row-start-2">
                       首次访问 · {formatTime(item.firstSeenAt)}
                     </p>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
               </>
             ) : null}
@@ -358,7 +373,7 @@ export function UsersPage() {
                 return (
                 <li
                   key={item.id}
-                  className="grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line py-4"
+                  className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-t border-line py-4 md:grid-cols-[2.25rem_minmax(0,1fr)_auto]"
                 >
                   <span className="row-start-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm text-accent-ink">
                     {item.displayName.slice(0, 1)}
@@ -372,7 +387,7 @@ export function UsersPage() {
                     </span>
                   </div>
                   {canIssue || canDisable || canGithub ? (
-                    <div className="col-start-3 row-start-1 flex shrink-0 flex-wrap items-center justify-end gap-2">
+                    <div className="col-span-2 col-start-1 row-start-2 flex flex-wrap items-center justify-end gap-2 md:col-span-1 md:col-start-3 md:row-start-1">
                       {canGithub ? (
                         <Button
                           type="button"
@@ -380,12 +395,12 @@ export function UsersPage() {
                           className="shrink-0 whitespace-nowrap !px-2 !py-1"
                           onClick={() => {
                             setGithubTarget(item);
-                            setGithubDraft(item.githubEmail ?? "");
+                            setGithubDraft(item.githubUsername ?? "");
                             setGithubConfirm(false);
                             setGithubErr("");
                           }}
                         >
-                          GitHub 邮箱
+                          GitHub 用户名
                         </Button>
                       ) : null}
                       {canIssue ? (
@@ -422,10 +437,16 @@ export function UsersPage() {
                       ) : null}
                     </div>
                   ) : null}
-                  <p className="col-span-2 col-start-2 row-start-2 min-w-0 truncate font-mono text-xs text-tertiary">
-                    {item.email}
-                    {item.githubEmail ? ` · GitHub ${item.githubEmail}` : ""}
-                    {` · ${formatTime(item.createdAt)}`}
+                  <p
+                    className={`col-span-2 col-start-1 flex min-w-0 flex-wrap gap-x-1 font-mono text-xs text-tertiary md:col-start-2 md:row-start-2 ${
+                      canIssue || canDisable || canGithub ? "row-start-3" : "row-start-2"
+                    }`}
+                  >
+                    <span className="min-w-0 break-all">{item.email}</span>
+                    {item.githubUsername ? (
+                      <span className="whitespace-nowrap">· GitHub {item.githubUsername}</span>
+                    ) : null}
+                    <span className="whitespace-nowrap">· {formatTime(item.createdAt)}</span>
                   </p>
                 </li>
                 );
@@ -551,10 +572,10 @@ export function UsersPage() {
         {bindVisitor ? (
           <>
             <h2 id="bind-github-title" className="text-base font-medium">
-              绑定 GitHub 邮箱
+              绑定 GitHub 用户名
             </h2>
             <p className="mt-3 text-sm text-muted">
-              把 {bindVisitor.email} 绑到已有成员。对方之后可用这个邮箱登录并进入同一账号。
+              把 {bindVisitor.githubUsername} 绑到已有成员。对方之后可用这个 GitHub 用户名登录并进入同一账号。
             </p>
             <label className="mt-5 block text-xs text-muted">成员</label>
             <div className="mt-2">
@@ -571,13 +592,13 @@ export function UsersPage() {
                 options={bindableUsers.map((item) => ({
                   id: item.id,
                   label: item.displayName,
-                  hint: item.githubEmail ? `${item.email} · GitHub ${item.githubEmail}` : item.email,
+                  hint: item.githubUsername ? `${item.email} · GitHub ${item.githubUsername}` : item.email,
                 }))}
               />
             </div>
-            {bindConfirm && bindTarget?.githubEmail ? (
+            {bindConfirm && bindTarget?.githubUsername ? (
               <p className="mt-4 text-sm">
-                「{bindTarget.displayName}」已绑定 {bindTarget.githubEmail}。继续会改绑为 {bindVisitor.email}，旧 GitHub 邮箱将不能再登录。
+                「{bindTarget.displayName}」已绑定 {bindTarget.githubUsername}。继续会改绑为 {bindVisitor.githubUsername}，旧 GitHub 用户名将不能再登录。
               </p>
             ) : null}
             {bindErr ? <p className="mt-3 text-sm text-danger">{bindErr}</p> : null}
@@ -602,10 +623,10 @@ export function UsersPage() {
         {provisionGithubVisitor ? (
           <form onSubmit={(event) => void submitProvisionGithub(event)}>
             <h2 id="provision-github-title" className="text-base font-medium">
-              用其他邮箱开通
+              用 Access 邮箱开通
             </h2>
             <p className="mt-3 text-sm text-muted">
-              访客邮箱 {provisionGithubVisitor.email} 会写成新成员的 GitHub 邮箱。请填写对方的 Access 邮箱。
+              访客用户名 {provisionGithubVisitor.githubUsername} 会写成新成员的 GitHub 用户名。请填写对方的 Access 邮箱。
             </p>
             <label className="mt-5 block text-xs text-muted">Access 邮箱</label>
             <input
@@ -638,17 +659,17 @@ export function UsersPage() {
         onClose={() => {
           if (!githubBusy) closeGithub();
         }}
-        labelledBy="github-email-title"
+        labelledBy="github-username-title"
       >
         {githubTarget ? (
           <form onSubmit={(event) => void submitGithub(event)}>
-            <h2 id="github-email-title" className="text-base font-medium">
-              GitHub 邮箱
+            <h2 id="github-username-title" className="text-base font-medium">
+              GitHub 用户名
             </h2>
             <p className="mt-3 text-sm text-muted">
-              为「{githubTarget.displayName}」设置 GitHub 登录邮箱。须与对方 GitHub 登录后 Access 给出的邮箱一致。留空并保存即清空。
+              为「{githubTarget.displayName}」设置 GitHub 用户名。可填写用户名、@用户名或用户主页。留空并保存即清空。
             </p>
-            <label className="mt-5 block text-xs text-muted">GitHub 邮箱</label>
+            <label className="mt-5 block text-xs text-muted">GitHub 用户名</label>
             <input
               value={githubDraft}
               onChange={(event) => {
@@ -659,9 +680,9 @@ export function UsersPage() {
               disabled={githubBusy}
               className="mt-2 h-10 w-full rounded-box border border-line-strong bg-canvas px-3 text-sm leading-none outline-none focus:border-accent"
             />
-            {githubConfirm && githubTarget.githubEmail ? (
+            {githubConfirm && githubTarget.githubUsername ? (
               <p className="mt-4 text-sm">
-                当前 GitHub 邮箱是 {githubTarget.githubEmail}。继续会改绑，旧邮箱将不能再登录。
+                当前 GitHub 用户名是 {githubTarget.githubUsername}。继续会改绑，旧用户名将不能再登录。
               </p>
             ) : null}
             {githubErr ? <p className="mt-3 text-sm text-danger">{githubErr}</p> : null}
@@ -722,7 +743,7 @@ function UsersSkeleton() {
           <Skeleton className="mt-2 block h-10 w-full rounded-box" />
         </div>
         <div>
-          <p className="text-xs text-muted">GitHub 邮箱（可选）</p>
+          <p className="text-xs text-muted">GitHub 用户名（可选）</p>
           <Skeleton className="mt-2 block h-10 w-full rounded-box" />
         </div>
         <Skeleton className="block h-10 w-32 rounded-box" />

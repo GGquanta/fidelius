@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { deleteCookie } from "hono/cookie";
-import { resolveEmail } from "./access";
+import { resolveIdentity } from "./access";
 import {
   createRecordLink,
   deleteRecordLink,
@@ -47,7 +47,7 @@ import {
   provisionVisitor,
   provisionVisitorGithub,
   publicUser,
-  setUserGithubEmail,
+  setUserGithubUsername,
   regenerateRecoveryCodes,
   remainingRecoveryCodes,
   resolveOrBootstrapUser,
@@ -61,6 +61,7 @@ type AppEnv = {
   Bindings: Env;
   Variables: {
     email: string;
+    githubUsername: string;
     user: User | null;
     unlocked: boolean;
     unlockExpiresAt: number | null;
@@ -121,9 +122,10 @@ function shareHeaderRecord(env: Env): Record<string, string> {
 }
 
 app.use("/api/*", async (c, next) => {
-  const email = await resolveEmail(c.req.raw, c.env, c.executionCtx as { access?: { getIdentity(): Promise<{ email?: string } | null> } });
-  const user = await resolveOrBootstrapUser(c.env, email);
-  c.set("email", email);
+  const identity = await resolveIdentity(c.req.raw, c.env, c.executionCtx as { access?: { getIdentity(): Promise<Record<string, unknown> | null> } });
+  const user = await resolveOrBootstrapUser(c.env, identity);
+  c.set("email", identity.email);
+  c.set("githubUsername", identity.githubUsername);
   c.set("user", user);
   const token = user
     ? parseUnlockCookie(c.req.header("Cookie"), user.id)
@@ -173,9 +175,20 @@ function setUnlockCookie(
 app.get("/api/me", async (c) => {
   const user = c.get("user");
   if (!user) {
-    await noteVisitor(c.env, c.get("email"));
+    await noteVisitor(c.env, {
+      email: c.get("email"),
+      method: c.get("githubUsername") ? "github" : "email",
+      githubUsername: c.get("githubUsername"),
+    });
     return c.json(
-      { user: null, email: c.get("email"), unlocked: false, unlockExpiresAt: null, code: "not_provisioned" },
+      {
+        user: null,
+        email: c.get("email"),
+        githubUsername: c.get("githubUsername") || null,
+        unlocked: false,
+        unlockExpiresAt: null,
+        code: "not_provisioned",
+      },
       403,
     );
   }
@@ -388,12 +401,12 @@ app.get("/api/users", async (c) => {
 
 app.post("/api/users", async (c) => {
   requireAdmin(c);
-  const body = await c.req.json<{ email?: string; displayName?: string; githubEmail?: string }>();
+  const body = await c.req.json<{ email?: string; displayName?: string; githubUsername?: string }>();
   const created = await createUser(c.env, {
     email: body.email ?? "",
     displayName: body.displayName ?? "",
     role: "member",
-    githubEmail: body.githubEmail,
+    githubUsername: body.githubUsername,
   });
   return c.json({ user: publicUser(created) }, 201);
 });
@@ -407,16 +420,16 @@ app.post("/api/users/provision", async (c) => {
 
 app.post("/api/users/bind-github", async (c) => {
   requireAdmin(c);
-  const body = await c.req.json<{ email?: string; userId?: string }>();
-  const updated = await bindVisitorGithub(c.env, body.email ?? "", body.userId ?? "");
+  const body = await c.req.json<{ githubUsername?: string; userId?: string }>();
+  const updated = await bindVisitorGithub(c.env, body.githubUsername ?? "", body.userId ?? "");
   return c.json({ user: publicUser(updated) });
 });
 
 app.post("/api/users/provision-github", async (c) => {
   requireAdmin(c);
-  const body = await c.req.json<{ email?: string; accessEmail?: string; displayName?: string }>();
+  const body = await c.req.json<{ githubUsername?: string; accessEmail?: string; displayName?: string }>();
   const created = await provisionVisitorGithub(c.env, {
-    email: body.email ?? "",
+    githubUsername: body.githubUsername ?? "",
     accessEmail: body.accessEmail ?? "",
     displayName: body.displayName ?? "",
   });
@@ -425,8 +438,8 @@ app.post("/api/users/provision-github", async (c) => {
 
 app.post("/api/users/:id/github", async (c) => {
   requireAdmin(c);
-  const body = await c.req.json<{ githubEmail?: string }>();
-  const updated = await setUserGithubEmail(c.env, c.req.param("id"), body.githubEmail ?? "");
+  const body = await c.req.json<{ githubUsername?: string }>();
+  const updated = await setUserGithubUsername(c.env, c.req.param("id"), body.githubUsername ?? "");
   return c.json({ user: publicUser(updated) });
 });
 

@@ -7,6 +7,7 @@ import { useToast } from "./ui";
 interface Session {
   user: User | null;
   loginEmail: string;
+  loginGithubUsername: string;
   unlocked: boolean;
   unlockExpiresAt: number | null;
   idleRemaining: number | null;
@@ -25,6 +26,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const toast = useToast();
   const [user, setUser] = useState<User | null>(null);
   const [loginEmail, setLoginEmail] = useState("");
+  const [loginGithubUsername, setLoginGithubUsername] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [unlockExpiresAt, setUnlockExpiresAt] = useState<number | null>(null);
   const [idleRemaining, setIdleRemaining] = useState<number | null>(null);
@@ -44,6 +46,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if ("code" in me && me.code === "not_provisioned") {
         setUser(null);
         setLoginEmail(me.email ?? "");
+        setLoginGithubUsername(me.githubUsername ?? "");
         unlockedRef.current = false;
         setUnlocked(false);
         setUnlockExpiresAt(null);
@@ -54,6 +57,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if ("code" in me && me.code === "disabled") {
         setUser(null);
         setLoginEmail("");
+        setLoginGithubUsername("");
         unlockedRef.current = false;
         setUnlocked(false);
         setUnlockExpiresAt(null);
@@ -63,6 +67,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }
       setUser(me.user);
       setLoginEmail(me.user.email);
+      setLoginGithubUsername(me.user.githubUsername ?? "");
       unlockedRef.current = me.unlocked;
       setUnlocked(me.unlocked);
       setUnlockExpiresAt(me.unlockExpiresAt);
@@ -174,6 +179,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       loginEmail,
+      loginGithubUsername,
       unlocked,
       unlockExpiresAt,
       idleRemaining,
@@ -184,7 +190,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       doUnlock,
       doLock,
     }),
-    [user, loginEmail, unlocked, unlockExpiresAt, idleRemaining, recoveryRemaining, code, error, refresh, doUnlock, doLock],
+    [user, loginEmail, loginGithubUsername, unlocked, unlockExpiresAt, idleRemaining, recoveryRemaining, code, error, refresh, doUnlock, doLock],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

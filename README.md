@@ -48,13 +48,13 @@ npm run dev
 
 KV 绑定不要写占位 id。部署时 Wrangler 会自动创建 `FIDELIUS` 命名空间。
 
-1. 生产分支 `main`。Build command 设为 `npm run build:production`。Deploy command **必须**带 `--keep-vars`：`npx wrangler deploy --keep-vars`（或 `npm run deploy`）。不要用裸的 `npx wrangler deploy`：Wrangler 默认会先删掉 Dashboard 里的全部 plaintext var，再只写入配置文件里的键。关闭非生产分支构建。
-2. Worker → **Settings → Variables and Secrets**（运行时，不是 Builds 构建变量）：Secret `MASTER_KEY`；Var `BOOTSTRAP_ADMIN_EMAIL` 必须是首任管理员的 Access 邮箱。`TEAM_DOMAIN` / `ACCESS_AUD` 可选。这三项不要写进 `wrangler.jsonc` 的 `env.production.vars`（`vars` 不可继承，生产配置里只有 `ENVIRONMENT`）。`keep_vars` 只能写在 wrangler **顶层**，写在 `env.production` 里无效。
+1. 生产分支 `main`。Build command 设为 `npm run build:production`。它会按 `env.production` 构建，并确认生成配置只写入 `ENVIRONMENT=production`、顶层 `keep_vars` 为 true，且不含 `BOOTSTRAP_ADMIN_EMAIL`、`TEAM_DOMAIN`、`ACCESS_AUD`。Deploy command **必须**带 `--keep-vars`：`npx wrangler deploy --keep-vars`。不要用裸的 `npx wrangler deploy`，也不要在未做生产构建时部署：顶层开发变量会覆盖 Dashboard 里的上述三项，Wrangler 默认还会先删掉 Dashboard 里的全部 plaintext var。`npm run deploy` 会先跑生产构建再带 `--keep-vars` 发布。关闭非生产分支构建。
+2. Worker → **Settings → Variables and Secrets**（运行时，不是 Builds 构建变量）：Secret `MASTER_KEY`；Var `BOOTSTRAP_ADMIN_EMAIL` 必须是首任管理员的 Access 邮箱；`TEAM_DOMAIN` 与 `ACCESS_AUD` 必须与当前 Access 应用一致。这三项只放在 Dashboard，不要写进 `env.production.vars`（`vars` 不可继承，生产配置里只有 `ENVIRONMENT`）。后续部署不得改写这三项。`keep_vars` 只能写在 wrangler **顶层**，写在 `env.production` 里无效。
 3. Worker → Access → All traffic。自定义域名在 Access 之后再绑。`workers_dev` 与 Preview URL 已在 `env.production` 关闭。
 4. Zero Trust 再加一条更具体的自托管应用，只放行 `/share`、`/share/status`、`/share/open`、`/share-assets`，策略 Bypass、包含 Everyone。路径要有边界，不要放行 `/`、`/assets/*`、`/api/*`。上线后用无痕窗口确认 `/share` 打开说明页，`/` 仍进入 Access。
-5. 先部署 Fidelius 代码，再在 Access 追加 GitHub 登录。Zero Trust 增加 GitHub IdP，完成 GitHub OAuth App 授权。Access 会申请读取 GitHub 邮箱。Access 应用同时保留原来的邮箱登录。
-6. 策略须继续放行现有成员的 Access 邮箱，并追加已绑定或即将登录的 GitHub 邮箱。若现在只按公司邮箱域名放行，个人 GitHub 邮箱会被 Access 直接拒绝，到不了 Fidelius。不要收紧现有邮箱策略。
-7. 管理员添加的 GitHub 邮箱必须与对方 GitHub 登录后 Access 给出的邮箱一致。GitHub 若只返回 `users.noreply.github.com` 地址，就绑定这个地址。成员更换 GitHub 主邮箱后，须由管理员改绑。
+5. 先部署 Fidelius 代码，再在 Access 追加 GitHub 登录。Zero Trust 增加 GitHub IdP，完成 GitHub OAuth App 授权。Access 应用同时保留原来的邮箱登录。
+6. 策略须继续放行现有成员的 Access 邮箱，并放行将用 GitHub 登录的人。若现在只按公司邮箱域名放行，个人 GitHub 邮箱会被 Access 直接拒绝，到不了 Fidelius。不要收紧现有邮箱策略。可按 GitHub 组织或登录方式放行。
+7. 管理员为成员绑定的是 GitHub 用户名，不是 GitHub 邮箱。可填写用户名、`@用户名` 或用户主页。成员更改 GitHub 用户名后，须由管理员改绑。
 8. 首次引导仍用 `BOOTSTRAP_ADMIN_EMAIL` 做邮箱登录。不要先打开 GitHub 登录再部署代码。
 
 丢失 `MASTER_KEY` 无法恢复已有记录。不要把 `MASTER_KEY` 写进 `wrangler.jsonc`。顶层 `access.dev` 只给本地，不要当生产身份。
@@ -62,7 +62,7 @@ KV 绑定不要写占位 id。部署时 Wrangler 会自动创建 `FIDELIUS` 命�
 ## 使用顺序
 
 1. 首任管理员用匹配邮箱通过 Access 进入，完成验证器绑定
-2. 在团队页添加成员邮箱，或开通已访问但未登记的邮箱。需要 GitHub 登录时，为该成员绑定 GitHub 邮箱；GitHub 登录访客应绑定到已有成员，或用其他 Access 邮箱开通
+2. 在团队页添加成员邮箱，或开通已访问但未登记的邮箱。需要 GitHub 登录时，为该成员绑定 GitHub 用户名；GitHub 登录访客应绑定到已有成员，或用 Access 邮箱开通
 3. 成员首次进入完成绑定
 4. 创建记录；查看敏感内容前开锁
 5. 成员无法使用验证器时，管理员在团队页输入自己的验证码，为其签发一条恢复码，离线交给对方。对方用它开锁，或在个人资料里用它更换验证器

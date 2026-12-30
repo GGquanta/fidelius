@@ -30,7 +30,9 @@
 
 前端 `/api/*` 请求带 `X-Requested-With: XMLHttpRequest`，让 Access 在会话过期时对 AJAX 返回 401，而不是把 `fetch` 重定向到登录页。已进入应用后的 401 无业务码或 `unauthenticated` 会换成门禁页并整页刷新；`unlock_required` 仍走开锁，不重新登录。
 
-未登记邮箱返回 `{ code: "not_provisioned" }`。`GET /api/me` 同时把该 Access 邮箱写入访客列表，供管理员在团队页开通。访客不是用户：不占 20 人名额、不能开锁、不能读记录。访客列表仅管理员可见。
+登录邮箱先匹配 `user:email:{email}`，未命中再匹配 `user:github:{email}`。GitHub 索引未命中、指向的用户不存在、或该用户的 `githubEmail` 与登录邮箱不一致时，视为未开通。不按 GitHub 用户名认人，也不按登录方式认人。两个命名空间交叉唯一：某人的 GitHub 邮箱不能等于另一人的 Access 邮箱。添加成员、开通、绑定都要同时检查两个索引。
+
+未登记邮箱返回 `{ code: "not_provisioned" }`。`GET /api/me` 同时把该 Access 返回的邮箱写入访客列表，供管理员在团队页开通或绑定为 GitHub 邮箱。访客不是用户：不占 20 人名额、不能开锁、不能读记录。访客列表仅管理员可见。
 
 ## 信封加密
 

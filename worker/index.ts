@@ -34,6 +34,7 @@ import {
 import {
   confirmEnroll,
   confirmResetEnroll,
+  bindVisitorGithub,
   createUser,
   disableUser,
   getUnlockExpiresAt,
@@ -44,7 +45,9 @@ import {
   noteVisitor,
   parseUnlockCookie,
   provisionVisitor,
+  provisionVisitorGithub,
   publicUser,
+  setUserGithubEmail,
   regenerateRecoveryCodes,
   remainingRecoveryCodes,
   resolveOrBootstrapUser,
@@ -385,11 +388,12 @@ app.get("/api/users", async (c) => {
 
 app.post("/api/users", async (c) => {
   requireAdmin(c);
-  const body = await c.req.json<{ email?: string; displayName?: string }>();
+  const body = await c.req.json<{ email?: string; displayName?: string; githubEmail?: string }>();
   const created = await createUser(c.env, {
     email: body.email ?? "",
     displayName: body.displayName ?? "",
     role: "member",
+    githubEmail: body.githubEmail,
   });
   return c.json({ user: publicUser(created) }, 201);
 });
@@ -399,6 +403,31 @@ app.post("/api/users/provision", async (c) => {
   const body = await c.req.json<{ email?: string }>();
   const created = await provisionVisitor(c.env, body.email ?? "");
   return c.json({ user: publicUser(created) }, 201);
+});
+
+app.post("/api/users/bind-github", async (c) => {
+  requireAdmin(c);
+  const body = await c.req.json<{ email?: string; userId?: string }>();
+  const updated = await bindVisitorGithub(c.env, body.email ?? "", body.userId ?? "");
+  return c.json({ user: publicUser(updated) });
+});
+
+app.post("/api/users/provision-github", async (c) => {
+  requireAdmin(c);
+  const body = await c.req.json<{ email?: string; accessEmail?: string; displayName?: string }>();
+  const created = await provisionVisitorGithub(c.env, {
+    email: body.email ?? "",
+    accessEmail: body.accessEmail ?? "",
+    displayName: body.displayName ?? "",
+  });
+  return c.json({ user: publicUser(created) }, 201);
+});
+
+app.post("/api/users/:id/github", async (c) => {
+  requireAdmin(c);
+  const body = await c.req.json<{ githubEmail?: string }>();
+  const updated = await setUserGithubEmail(c.env, c.req.param("id"), body.githubEmail ?? "");
+  return c.json({ user: publicUser(updated) });
 });
 
 app.post("/api/users/:id/disable", async (c) => {

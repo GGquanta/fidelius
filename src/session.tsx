@@ -6,6 +6,7 @@ import { useToast } from "./ui";
 
 interface Session {
   user: User | null;
+  loginEmail: string;
   unlocked: boolean;
   unlockExpiresAt: number | null;
   idleRemaining: number | null;
@@ -23,6 +24,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const { settings } = useSettings();
   const toast = useToast();
   const [user, setUser] = useState<User | null>(null);
+  const [loginEmail, setLoginEmail] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [unlockExpiresAt, setUnlockExpiresAt] = useState<number | null>(null);
   const [idleRemaining, setIdleRemaining] = useState<number | null>(null);
@@ -41,6 +43,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const me = await getMe();
       if ("code" in me && me.code === "not_provisioned") {
         setUser(null);
+        setLoginEmail(me.email ?? "");
         unlockedRef.current = false;
         setUnlocked(false);
         setUnlockExpiresAt(null);
@@ -50,6 +53,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }
       if ("code" in me && me.code === "disabled") {
         setUser(null);
+        setLoginEmail("");
         unlockedRef.current = false;
         setUnlocked(false);
         setUnlockExpiresAt(null);
@@ -58,6 +62,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       setUser(me.user);
+      setLoginEmail(me.user.email);
       unlockedRef.current = me.unlocked;
       setUnlocked(me.unlocked);
       setUnlockExpiresAt(me.unlockExpiresAt);
@@ -168,6 +173,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(
     () => ({
       user,
+      loginEmail,
       unlocked,
       unlockExpiresAt,
       idleRemaining,
@@ -178,7 +184,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       doUnlock,
       doLock,
     }),
-    [user, unlocked, unlockExpiresAt, idleRemaining, recoveryRemaining, code, error, refresh, doUnlock, doLock],
+    [user, loginEmail, unlocked, unlockExpiresAt, idleRemaining, recoveryRemaining, code, error, refresh, doUnlock, doLock],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

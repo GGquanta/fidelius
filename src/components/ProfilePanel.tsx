@@ -29,6 +29,7 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
 
   useEffect(() => {
     if (open) {
+      void refresh();
       setName(user?.displayName ?? "");
       setStep("profile");
       setMode("totp");
@@ -42,7 +43,7 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
       setBusy(false);
       submitted.current = false;
     }
-  }, [open, user?.displayName]);
+  }, [open, refresh, user?.displayName]);
 
   async function saveName(event: FormEvent) {
     event.preventDefault();
@@ -198,9 +199,17 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
                 className="mt-2 w-full rounded-box border border-line-strong bg-canvas px-3 py-2 text-sm outline-none focus:border-accent"
               />
 
-              <p className="mt-5 text-[12px] text-muted">邮箱</p>
+              <p className="mt-5 text-[12px] text-muted">Access 邮箱</p>
               <p className="mt-1 font-mono text-sm">{user.email}</p>
               <p className="mt-1 text-[12px] text-tertiary">由 Access 绑定，无法在此修改</p>
+
+              {user.githubEmail ? (
+                <>
+                  <p className="mt-5 text-[12px] text-muted">GitHub 邮箱</p>
+                  <p className="mt-1 font-mono text-sm">{user.githubEmail}</p>
+                  <p className="mt-1 text-[12px] text-tertiary">由管理员绑定，无法在此修改</p>
+                </>
+              ) : null}
 
               <p className="mt-5 text-[12px] text-muted">角色</p>
               <p className="mt-1 text-sm">{user.role === "admin" ? "管理员" : "成员"}</p>

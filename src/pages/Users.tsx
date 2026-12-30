@@ -2,6 +2,7 @@ import { Check, Copy, Download, Lifebuoy, Link, UserAdd, UserMinus } from "reico
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, type User, type Visitor } from "../api";
 import { Button } from "../components/Button";
+import { GithubAvatar } from "../components/GithubAvatar";
 import { Modal } from "../components/Modal";
 import { OtpBoxes } from "../components/OtpBoxes";
 import { Select } from "../components/Select";
@@ -444,7 +445,11 @@ export function UsersPage() {
                   >
                     <span className="min-w-0 break-all">{item.email}</span>
                     {item.githubUsername ? (
-                      <span className="whitespace-nowrap">· GitHub {item.githubUsername}</span>
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        ·
+                        <GithubAvatar username={item.githubUsername} size={16} className="h-4 w-4" />
+                        GitHub {item.githubUsername}
+                      </span>
                     ) : null}
                     <span className="whitespace-nowrap">· {formatTime(item.createdAt)}</span>
                   </p>

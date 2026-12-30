@@ -5,6 +5,7 @@ import { errorMessage, useSession } from "../session";
 import { totpQr } from "../totp-qr";
 import { useToast } from "../ui";
 import { Button } from "./Button";
+import { GithubAvatar, UserAvatar } from "./GithubAvatar";
 import { Modal } from "./Modal";
 import { OtpBoxes } from "./OtpBoxes";
 import { RecoveryCodesCard } from "./RecoveryCodesCard";
@@ -167,9 +168,19 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
       ) : (
         <>
           <div className="flex items-center gap-3">
-            <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-sm text-accent-ink">
-              {step === "profile" ? user.displayName.slice(0, 1) : <Mobile size={20} />}
-            </span>
+            {step === "profile" ? (
+              <UserAvatar
+                name={user.displayName}
+                githubUsername={user.githubUsername}
+                size={40}
+                className="h-10 w-10"
+                fallbackClassName="inline-flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-sm text-accent-ink"
+              />
+            ) : (
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-sm text-accent-ink">
+                <Mobile size={20} />
+              </span>
+            )}
             <div>
               <h2 id="profile-title" className="text-base font-medium">
                 {title}
@@ -206,7 +217,10 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
               {user.githubUsername ? (
                 <>
                   <p className="mt-5 text-[12px] text-muted">GitHub 用户名</p>
-                  <p className="mt-1 font-mono text-sm">{user.githubUsername}</p>
+                  <p className="mt-1 flex items-center gap-2 font-mono text-sm">
+                    <GithubAvatar username={user.githubUsername} size={20} className="h-5 w-5" />
+                    {user.githubUsername}
+                  </p>
                   <p className="mt-1 text-[12px] text-tertiary">由管理员绑定，无法在此修改</p>
                 </>
               ) : null}

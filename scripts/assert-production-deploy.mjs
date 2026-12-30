@@ -35,6 +35,12 @@ function assertSourceConfig() {
   if (!/"keep_vars"\s*:\s*true/.test(source)) {
     fail("wrangler.jsonc 顶层必须设置 keep_vars: true。");
   }
+  const topLevelVars = source.match(/"vars"\s*:\s*\{([\s\S]*?)\}/);
+  if (!topLevelVars) fail("wrangler.jsonc 缺少顶层 vars。");
+  const topLevelKeys = [...topLevelVars[1].matchAll(/"([A-Z0-9_]+)"\s*:/g)].map((match) => match[1]);
+  if (topLevelKeys.length !== 1 || topLevelKeys[0] !== "ENVIRONMENT") {
+    fail("顶层 vars 只能包含 ENVIRONMENT。");
+  }
   const productionVars = source.match(/"production"\s*:\s*\{[\s\S]*?"vars"\s*:\s*\{([\s\S]*?)\}/);
   if (!productionVars) fail("wrangler.jsonc 缺少 env.production.vars。");
   const keys = [...productionVars[1].matchAll(/"([A-Z0-9_]+)"\s*:/g)].map((match) => match[1]);
@@ -42,8 +48,8 @@ function assertSourceConfig() {
     fail("env.production.vars 只能包含 ENVIRONMENT。");
   }
   for (const key of DASHBOARD_VARS) {
-    if (productionVars[1].includes(`"${key}"`)) {
-      fail(`env.production.vars 不能包含 ${key}。`);
+    if (source.includes(`"${key}"`)) {
+      fail(`wrangler.jsonc 不能包含 ${key}。`);
     }
   }
 }

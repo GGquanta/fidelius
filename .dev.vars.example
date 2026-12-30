@@ -1,4 +1,7 @@
 MASTER_KEY=replace-with-openssl-rand-base64-32
 BOOTSTRAP_ADMIN_EMAIL=admin@example.com
+# 可选。本地默认走 access.dev，不必填写。运行 wrangler types 时如需保留这两项类型，可写入占位值。
+# TEAM_DOMAIN=https://example.cloudflareaccess.com
+# ACCESS_AUD=dev-aud-not-real
 # 本地测试：取消下一行注释后，验证码 000000 可通过全部 TOTP 校验。生产无效。
 # DEV_TOTP_BYPASS=1

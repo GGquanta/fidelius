@@ -19,6 +19,7 @@ import { useSession } from "../session";
 import { CATEGORIES } from "../templates";
 import { useTheme } from "../ui";
 import { CategoryIcon, type CategoryId } from "./CategoryIcon";
+import { UserAvatar } from "./GithubAvatar";
 import { ProfilePanel } from "./ProfilePanel";
 import { SealMark } from "./SealMark";
 import { SettingsPanel } from "./SettingsPanel";
@@ -298,9 +299,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               aria-haspopup="dialog"
               aria-expanded={profileOpen}
             >
-              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm text-accent-ink">
-                {user?.displayName.slice(0, 1)}
-              </span>
+              <UserAvatar
+                name={user?.displayName ?? ""}
+                githubUsername={user?.githubUsername}
+                size={36}
+                className="h-9 w-9"
+                fallbackClassName="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm text-accent-ink"
+              />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{user?.displayName}</span>
                 <span className="block text-[12px] text-tertiary">{user?.role === "admin" ? "管理员" : "成员"}</span>

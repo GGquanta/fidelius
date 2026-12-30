@@ -28,6 +28,7 @@ export type FieldType = "text" | "secret" | "multiline";
 export interface User {
   id: string;
   email: string;
+  githubEmail?: string;
   displayName: string;
   role: UserRole;
   status: UserStatus;
@@ -105,6 +106,7 @@ export const keys = {
   visitorsMeta: "meta:visitors",
   user: (id: string) => `user:${id}`,
   userEmail: (email: string) => `user:email:${email}`,
+  userGithub: (email: string) => `user:github:${email}`,
   totp: (userId: string) => `totp:${userId}`,
   enroll: (userId: string) => `enroll:${userId}`,
   recovery: (userId: string) => `recovery:${userId}`,

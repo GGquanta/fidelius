@@ -69,12 +69,15 @@ export function Select({
     function onKey(event: globalThis.KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopImmediatePropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
     }
-    function onReposition() {
-      setOpen(false);
+    function onReposition(event?: Event) {
+      const target = event?.target;
+      if (target instanceof Node && menuRef.current?.contains(target)) return;
+      place();
     }
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onKey);
@@ -167,7 +170,7 @@ export function Select({
               tabIndex={-1}
               aria-activedescendant={`${listId}-${options[active]?.id ?? ""}`}
               onKeyDown={onMenuKey}
-              className="rise z-40 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-elev-3 outline-none"
+              className="rise z-[60] overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-elev-3 outline-none"
               style={{
                 position: "fixed",
                 top: pos.up ? undefined : pos.top,

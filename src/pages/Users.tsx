@@ -1,9 +1,10 @@
-import { Check, Copy, Download, Lifebuoy, UserAdd, UserMinus } from "reicon-react";
+import { Check, Copy, Download, Lifebuoy, Link, UserAdd, UserMinus } from "reicon-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, type User, type Visitor } from "../api";
 import { Button } from "../components/Button";
 import { Modal } from "../components/Modal";
 import { OtpBoxes } from "../components/OtpBoxes";
+import { Select } from "../components/Select";
 import { LoadingRegion, Skeleton } from "../components/Skeleton";
 import { errorMessage, useSession } from "../session";
 import { formatTime } from "../templates";
@@ -11,17 +12,33 @@ import { useToast } from "../ui";
 
 export function UsersPage() {
   const toast = useToast();
-  const { user } = useSession();
+  const { user, refresh } = useSession();
   const [users, setUsers] = useState<User[] | null>(null);
   const [visitors, setVisitors] = useState<Visitor[]>([]);
   const [limit, setLimit] = useState(20);
   const [occupied, setOccupied] = useState(0);
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [githubEmail, setGithubEmail] = useState("");
   const [err, setErr] = useState("");
   const [creating, setCreating] = useState(false);
   const [provisioningEmail, setProvisioningEmail] = useState<string | null>(null);
   const [disablingId, setDisablingId] = useState<string | null>(null);
+  const [bindVisitor, setBindVisitor] = useState<Visitor | null>(null);
+  const [bindUserId, setBindUserId] = useState("");
+  const [bindConfirm, setBindConfirm] = useState(false);
+  const [bindBusy, setBindBusy] = useState(false);
+  const [bindErr, setBindErr] = useState("");
+  const [provisionGithubVisitor, setProvisionGithubVisitor] = useState<Visitor | null>(null);
+  const [provisionAccessEmail, setProvisionAccessEmail] = useState("");
+  const [provisionDisplayName, setProvisionDisplayName] = useState("");
+  const [provisionGithubBusy, setProvisionGithubBusy] = useState(false);
+  const [provisionGithubErr, setProvisionGithubErr] = useState("");
+  const [githubTarget, setGithubTarget] = useState<User | null>(null);
+  const [githubDraft, setGithubDraft] = useState("");
+  const [githubConfirm, setGithubConfirm] = useState(false);
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubErr, setGithubErr] = useState("");
   const [target, setTarget] = useState<User | null>(null);
   const [stage, setStage] = useState<"confirm" | "code" | null>(null);
   const [adminCode, setAdminCode] = useState("");
@@ -88,9 +105,10 @@ export function UsersPage() {
     setCreating(true);
     setErr("");
     try {
-      await api.createUser(email, displayName);
+      await api.createUser(email, displayName, githubEmail.trim() || undefined);
       setEmail("");
       setDisplayName("");
+      setGithubEmail("");
       await load();
       toast("已添加，等待对方绑定验证器");
     } catch (error) {
@@ -100,7 +118,93 @@ export function UsersPage() {
     }
   }
 
+  const bindableUsers = (users ?? []).filter((item) => item.status !== "disabled");
+  const bindTarget = bindableUsers.find((item) => item.id === bindUserId) ?? null;
   const loading = users === null && !err;
+
+  function closeBind() {
+    setBindVisitor(null);
+    setBindUserId("");
+    setBindConfirm(false);
+    setBindErr("");
+  }
+
+  function closeProvisionGithub() {
+    setProvisionGithubVisitor(null);
+    setProvisionAccessEmail("");
+    setProvisionDisplayName("");
+    setProvisionGithubErr("");
+  }
+
+  function closeGithub() {
+    setGithubTarget(null);
+    setGithubDraft("");
+    setGithubConfirm(false);
+    setGithubErr("");
+  }
+
+  async function submitBind() {
+    if (!bindVisitor || !bindUserId || bindBusy) return;
+    const current = bindTarget?.githubEmail ?? "";
+    if (current && current !== bindVisitor.email && !bindConfirm) {
+      setBindConfirm(true);
+      return;
+    }
+    setBindBusy(true);
+    setBindErr("");
+    try {
+      await api.bindGithub(bindVisitor.email, bindUserId);
+      toast("已绑定 GitHub 邮箱");
+      closeBind();
+      await load();
+      if (bindUserId === user?.id) await refresh();
+    } catch (error) {
+      setBindErr(errorMessage(error));
+    } finally {
+      setBindBusy(false);
+    }
+  }
+
+  async function submitProvisionGithub(event: FormEvent) {
+    event.preventDefault();
+    if (!provisionGithubVisitor || provisionGithubBusy) return;
+    setProvisionGithubBusy(true);
+    setProvisionGithubErr("");
+    try {
+      await api.provisionGithub(provisionGithubVisitor.email, provisionAccessEmail, provisionDisplayName);
+      toast("已开通，等待对方绑定验证器");
+      closeProvisionGithub();
+      await load();
+    } catch (error) {
+      setProvisionGithubErr(errorMessage(error));
+    } finally {
+      setProvisionGithubBusy(false);
+    }
+  }
+
+  async function submitGithub(event: FormEvent) {
+    event.preventDefault();
+    if (!githubTarget || githubBusy) return;
+    const next = githubDraft.trim();
+    const current = githubTarget.githubEmail ?? "";
+    if (current && next && next.toLowerCase() !== current && !githubConfirm) {
+      setGithubConfirm(true);
+      return;
+    }
+    setGithubBusy(true);
+    setGithubErr("");
+    try {
+      await api.setGithubEmail(githubTarget.id, next);
+      toast(next ? "已保存 GitHub 邮箱" : "已清空 GitHub 邮箱");
+      closeGithub();
+      await load();
+      if (githubTarget.id === user?.id) await refresh();
+    } catch (error) {
+      setGithubErr(errorMessage(error));
+    } finally {
+      setGithubBusy(false);
+    }
+  }
 
   return (
     <section className="mx-auto w-full max-w-[1200px] px-4 py-5 md:px-6 md:py-6">
@@ -131,10 +235,10 @@ export function UsersPage() {
             </div>
             <form
               onSubmit={(event) => void create(event)}
-              className="mt-8 grid items-end gap-3 md:grid-cols-[1fr_1fr_auto]"
+              className="mt-8 grid items-end gap-3 md:grid-cols-[1fr_1fr_1fr_auto]"
             >
               <div>
-                <label className="block text-xs text-muted">邮箱</label>
+                <label className="block text-xs text-muted">Access 邮箱</label>
                 <input
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -151,6 +255,15 @@ export function UsersPage() {
                   className="mt-2 h-10 w-full rounded-box border border-line-strong bg-canvas px-3 text-sm leading-none outline-none focus:border-accent"
                 />
               </div>
+              <div>
+                <label className="block text-xs text-muted">GitHub 邮箱（可选）</label>
+                <input
+                  value={githubEmail}
+                  onChange={(e) => setGithubEmail(e.target.value)}
+                  disabled={creating}
+                  className="mt-2 h-10 w-full rounded-box border border-line-strong bg-canvas px-3 text-sm leading-none outline-none focus:border-accent"
+                />
+              </div>
               <Button type="submit" busy={creating} className="h-10">
                 <UserAdd size={16} />
                 添加成员
@@ -158,11 +271,15 @@ export function UsersPage() {
             </form>
             {err ? <p className="mt-4 text-sm text-danger">{err}</p> : null}
             {visitors.length > 0 ? (
-              <ul className="mt-8">
+              <>
+                <p className="mt-8 text-sm text-muted">
+                  若该邮箱来自 GitHub 登录，请使用「绑定」或「用其他邮箱开通」。直接「开通」会把该邮箱写成以后不能改的 Access 邮箱。
+                </p>
+                <ul className="mt-4">
                 {visitors.map((item) => (
                   <li
                     key={item.email}
-                    className="grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line py-4"
+                    className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-t border-line py-4 md:grid-cols-[2.25rem_minmax(0,1fr)_auto]"
                   >
                     <span className="row-start-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sunken text-sm text-muted">
                       {item.email.slice(0, 1).toUpperCase()}
@@ -173,10 +290,11 @@ export function UsersPage() {
                         未开通
                       </span>
                     </div>
+                    <div className="col-span-2 col-start-1 row-start-2 flex flex-wrap justify-end gap-2 md:col-span-1 md:col-start-3 md:row-start-1">
                     <Button
                       type="button"
                       tone="accent"
-                      className="col-start-3 row-start-1 shrink-0 whitespace-nowrap !px-2 !py-1"
+                      className="shrink-0 whitespace-nowrap !px-2 !py-1"
                       busy={provisioningEmail === item.email}
                       disabled={provisioningEmail !== null}
                       onClick={() => {
@@ -196,17 +314,47 @@ export function UsersPage() {
                       <UserAdd size={16} />
                       开通
                     </Button>
-                    <p className="col-span-2 col-start-2 row-start-2 min-w-0 truncate font-mono text-xs text-tertiary">
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      className="shrink-0 whitespace-nowrap !px-2 !py-1"
+                      onClick={() => {
+                        setBindVisitor(item);
+                        setBindUserId("");
+                        setBindConfirm(false);
+                        setBindErr("");
+                      }}
+                    >
+                      <Link size={16} />
+                      绑定
+                    </Button>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      className="shrink-0 whitespace-nowrap !px-2 !py-1"
+                      onClick={() => {
+                        setProvisionGithubVisitor(item);
+                        setProvisionAccessEmail("");
+                        setProvisionDisplayName("");
+                        setProvisionGithubErr("");
+                      }}
+                    >
+                      用其他邮箱开通
+                    </Button>
+                    </div>
+                    <p className="col-span-2 col-start-1 row-start-3 min-w-0 truncate font-mono text-xs text-tertiary md:col-start-2 md:row-start-2">
                       首次访问 · {formatTime(item.firstSeenAt)}
                     </p>
                   </li>
                 ))}
               </ul>
+              </>
             ) : null}
             <ul className={visitors.length > 0 ? "mt-0" : "mt-8"}>
               {(users ?? []).map((item) => {
                 const canIssue = item.status === "active" && item.id !== user?.id;
                 const canDisable = item.status !== "disabled" && item.role !== "admin";
+                const canGithub = item.status !== "disabled";
                 return (
                 <li
                   key={item.id}
@@ -223,8 +371,23 @@ export function UsersPage() {
                       {statusLabel(item.status)}
                     </span>
                   </div>
-                  {canIssue || canDisable ? (
-                    <div className="col-start-3 row-start-1 flex shrink-0 items-center justify-end gap-2">
+                  {canIssue || canDisable || canGithub ? (
+                    <div className="col-start-3 row-start-1 flex shrink-0 flex-wrap items-center justify-end gap-2">
+                      {canGithub ? (
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          className="shrink-0 whitespace-nowrap !px-2 !py-1"
+                          onClick={() => {
+                            setGithubTarget(item);
+                            setGithubDraft(item.githubEmail ?? "");
+                            setGithubConfirm(false);
+                            setGithubErr("");
+                          }}
+                        >
+                          GitHub 邮箱
+                        </Button>
+                      ) : null}
                       {canIssue ? (
                         <Button
                           type="button"
@@ -260,7 +423,9 @@ export function UsersPage() {
                     </div>
                   ) : null}
                   <p className="col-span-2 col-start-2 row-start-2 min-w-0 truncate font-mono text-xs text-tertiary">
-                    {item.email} · {formatTime(item.createdAt)}
+                    {item.email}
+                    {item.githubEmail ? ` · GitHub ${item.githubEmail}` : ""}
+                    {` · ${formatTime(item.createdAt)}`}
                   </p>
                 </li>
                 );
@@ -376,6 +541,141 @@ export function UsersPage() {
           </>
         ) : null}
       </Modal>
+      <Modal
+        open={bindVisitor !== null}
+        onClose={() => {
+          if (!bindBusy) closeBind();
+        }}
+        labelledBy="bind-github-title"
+      >
+        {bindVisitor ? (
+          <>
+            <h2 id="bind-github-title" className="text-base font-medium">
+              绑定 GitHub 邮箱
+            </h2>
+            <p className="mt-3 text-sm text-muted">
+              把 {bindVisitor.email} 绑到已有成员。对方之后可用这个邮箱登录并进入同一账号。
+            </p>
+            <label className="mt-5 block text-xs text-muted">成员</label>
+            <div className="mt-2">
+              <Select
+                value={bindUserId}
+                onChange={(id) => {
+                  setBindUserId(id);
+                  setBindConfirm(false);
+                  setBindErr("");
+                }}
+                placeholder="选择成员"
+                disabled={bindBusy}
+                showInitial
+                options={bindableUsers.map((item) => ({
+                  id: item.id,
+                  label: item.displayName,
+                  hint: item.githubEmail ? `${item.email} · GitHub ${item.githubEmail}` : item.email,
+                }))}
+              />
+            </div>
+            {bindConfirm && bindTarget?.githubEmail ? (
+              <p className="mt-4 text-sm">
+                「{bindTarget.displayName}」已绑定 {bindTarget.githubEmail}。继续会改绑为 {bindVisitor.email}，旧 GitHub 邮箱将不能再登录。
+              </p>
+            ) : null}
+            {bindErr ? <p className="mt-3 text-sm text-danger">{bindErr}</p> : null}
+            <div className="mt-6 flex justify-end gap-3">
+              <Button type="button" tone="tertiary" onClick={closeBind} disabled={bindBusy}>
+                取消
+              </Button>
+              <Button type="button" busy={bindBusy} disabled={!bindUserId} onClick={() => void submitBind()}>
+                {bindConfirm ? "确认改绑" : "绑定"}
+              </Button>
+            </div>
+          </>
+        ) : null}
+      </Modal>
+      <Modal
+        open={provisionGithubVisitor !== null}
+        onClose={() => {
+          if (!provisionGithubBusy) closeProvisionGithub();
+        }}
+        labelledBy="provision-github-title"
+      >
+        {provisionGithubVisitor ? (
+          <form onSubmit={(event) => void submitProvisionGithub(event)}>
+            <h2 id="provision-github-title" className="text-base font-medium">
+              用其他邮箱开通
+            </h2>
+            <p className="mt-3 text-sm text-muted">
+              访客邮箱 {provisionGithubVisitor.email} 会写成新成员的 GitHub 邮箱。请填写对方的 Access 邮箱。
+            </p>
+            <label className="mt-5 block text-xs text-muted">Access 邮箱</label>
+            <input
+              value={provisionAccessEmail}
+              onChange={(event) => setProvisionAccessEmail(event.target.value)}
+              disabled={provisionGithubBusy}
+              className="mt-2 h-10 w-full rounded-box border border-line-strong bg-canvas px-3 text-sm leading-none outline-none focus:border-accent"
+            />
+            <label className="mt-4 block text-xs text-muted">显示名</label>
+            <input
+              value={provisionDisplayName}
+              onChange={(event) => setProvisionDisplayName(event.target.value)}
+              disabled={provisionGithubBusy}
+              className="mt-2 h-10 w-full rounded-box border border-line-strong bg-canvas px-3 text-sm leading-none outline-none focus:border-accent"
+            />
+            {provisionGithubErr ? <p className="mt-3 text-sm text-danger">{provisionGithubErr}</p> : null}
+            <div className="mt-6 flex justify-end gap-3">
+              <Button type="button" tone="tertiary" onClick={closeProvisionGithub} disabled={provisionGithubBusy}>
+                取消
+              </Button>
+              <Button type="submit" busy={provisionGithubBusy}>
+                开通
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </Modal>
+      <Modal
+        open={githubTarget !== null}
+        onClose={() => {
+          if (!githubBusy) closeGithub();
+        }}
+        labelledBy="github-email-title"
+      >
+        {githubTarget ? (
+          <form onSubmit={(event) => void submitGithub(event)}>
+            <h2 id="github-email-title" className="text-base font-medium">
+              GitHub 邮箱
+            </h2>
+            <p className="mt-3 text-sm text-muted">
+              为「{githubTarget.displayName}」设置 GitHub 登录邮箱。须与对方 GitHub 登录后 Access 给出的邮箱一致。留空并保存即清空。
+            </p>
+            <label className="mt-5 block text-xs text-muted">GitHub 邮箱</label>
+            <input
+              value={githubDraft}
+              onChange={(event) => {
+                setGithubDraft(event.target.value);
+                setGithubConfirm(false);
+                setGithubErr("");
+              }}
+              disabled={githubBusy}
+              className="mt-2 h-10 w-full rounded-box border border-line-strong bg-canvas px-3 text-sm leading-none outline-none focus:border-accent"
+            />
+            {githubConfirm && githubTarget.githubEmail ? (
+              <p className="mt-4 text-sm">
+                当前 GitHub 邮箱是 {githubTarget.githubEmail}。继续会改绑，旧邮箱将不能再登录。
+              </p>
+            ) : null}
+            {githubErr ? <p className="mt-3 text-sm text-danger">{githubErr}</p> : null}
+            <div className="mt-6 flex justify-end gap-3">
+              <Button type="button" tone="tertiary" onClick={closeGithub} disabled={githubBusy}>
+                取消
+              </Button>
+              <Button type="submit" busy={githubBusy}>
+                {githubConfirm ? "确认改绑" : "保存"}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </Modal>
     </section>
   );
 }
@@ -412,13 +712,17 @@ function UsersSkeleton() {
           <span key={index} className="h-2 flex-1 rounded-full bg-line" />
         ))}
       </div>
-      <div className="mt-8 grid items-end gap-3 md:grid-cols-[1fr_1fr_auto]">
+      <div className="mt-8 grid items-end gap-3 md:grid-cols-[1fr_1fr_1fr_auto]">
         <div>
-          <p className="text-xs text-muted">邮箱</p>
+          <p className="text-xs text-muted">Access 邮箱</p>
           <Skeleton className="mt-2 block h-10 w-full rounded-box" />
         </div>
         <div>
           <p className="text-xs text-muted">显示名</p>
+          <Skeleton className="mt-2 block h-10 w-full rounded-box" />
+        </div>
+        <div>
+          <p className="text-xs text-muted">GitHub 邮箱（可选）</p>
           <Skeleton className="mt-2 block h-10 w-full rounded-box" />
         </div>
         <Skeleton className="block h-10 w-32 rounded-box" />

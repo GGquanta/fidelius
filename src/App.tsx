@@ -16,7 +16,7 @@ function UsersGate() {
 }
 
 function Shell() {
-  const { code, user, error } = useSession();
+  const { code, user, error, loginEmail } = useSession();
 
   if (code === "loading") {
     return <SessionLoading />;
@@ -28,7 +28,16 @@ function Shell() {
     return <GatePage title="无法连接" body={error} />;
   }
   if (code === "not_provisioned") {
-    return <GatePage title="账号尚未开通" body="请联系管理员将你的 Access 邮箱加入 Fidelius。" />;
+    return (
+      <GatePage
+        title="账号尚未开通"
+        body={
+          loginEmail
+            ? `当前登录邮箱是 ${loginEmail}。请联系管理员按 Access 邮箱开通，或把该邮箱绑定为 GitHub 账号。`
+            : "请联系管理员按 Access 邮箱开通，或把本次登录邮箱绑定为 GitHub 账号。"
+        }
+      />
+    );
   }
   if (code === "disabled") {
     return <GatePage title="账号已停用" body="如需恢复访问，请联系管理员。" />;

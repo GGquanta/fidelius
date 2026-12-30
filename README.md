@@ -31,7 +31,7 @@ DEV_TOTP_BYPASS=1
 npm run dev
 ```
 
-本地 `ENVIRONMENT=development` 时，若没有 Access 身份，会回退到 `BOOTSTRAP_ADMIN_EMAIL`，方便开发。生产必须设置 `ENVIRONMENT=production` 并启用 Access。
+本地 `ENVIRONMENT=development` 时，若没有 Access 身份，会回退到 `.dev.vars` 里的 `BOOTSTRAP_ADMIN_EMAIL`，方便开发。`BOOTSTRAP_ADMIN_EMAIL`、`TEAM_DOMAIN`、`ACCESS_AUD` 不要写进 `wrangler.jsonc`，避免部署改写线上 Dashboard 变量。生产必须设置 `ENVIRONMENT=production` 并启用 Access。
 
 ## 脚本
 
@@ -48,8 +48,8 @@ npm run dev
 
 KV 绑定不要写占位 id。部署时 Wrangler 会自动创建 `FIDELIUS` 命名空间。
 
-1. 生产分支 `main`。Build command 设为 `npm run build:production`。它会按 `env.production` 构建，并确认生成配置只写入 `ENVIRONMENT=production`、顶层 `keep_vars` 为 true，且不含 `BOOTSTRAP_ADMIN_EMAIL`、`TEAM_DOMAIN`、`ACCESS_AUD`。Deploy command **必须**带 `--keep-vars`：`npx wrangler deploy --keep-vars`。不要用裸的 `npx wrangler deploy`，也不要在未做生产构建时部署：顶层开发变量会覆盖 Dashboard 里的上述三项，Wrangler 默认还会先删掉 Dashboard 里的全部 plaintext var。`npm run deploy` 会先跑生产构建再带 `--keep-vars` 发布。关闭非生产分支构建。
-2. Worker → **Settings → Variables and Secrets**（运行时，不是 Builds 构建变量）：Secret `MASTER_KEY`；Var `BOOTSTRAP_ADMIN_EMAIL` 必须是首任管理员的 Access 邮箱；`TEAM_DOMAIN` 与 `ACCESS_AUD` 必须与当前 Access 应用一致。这三项只放在 Dashboard，不要写进 `env.production.vars`（`vars` 不可继承，生产配置里只有 `ENVIRONMENT`）。后续部署不得改写这三项。`keep_vars` 只能写在 wrangler **顶层**，写在 `env.production` 里无效。
+1. 生产分支 `main`。Build command 设为 `npm run build:production`。它会按 `env.production` 构建，并确认生成配置只写入 `ENVIRONMENT=production`、顶层 `keep_vars` 为 true，且不含 `BOOTSTRAP_ADMIN_EMAIL`、`TEAM_DOMAIN`、`ACCESS_AUD`。Deploy command **必须**带 `--keep-vars`：`npx wrangler deploy --keep-vars`。不要用裸的 `npx wrangler deploy`：Wrangler 默认会先删掉 Dashboard 里的全部 plaintext var，再只写入配置文件里的键。`npm run deploy` 会先跑生产构建再带 `--keep-vars` 发布。关闭非生产分支构建。
+2. Worker → **Settings → Variables and Secrets**（运行时，不是 Builds 构建变量）：Secret `MASTER_KEY`；Var `BOOTSTRAP_ADMIN_EMAIL` 必须是首任管理员的 Access 邮箱；`TEAM_DOMAIN` 与 `ACCESS_AUD` 必须与当前 Access 应用一致。这三项只放在 Dashboard，不要写进 `wrangler.jsonc` 的顶层 `vars` 或 `env.production.vars`。配置里一旦出现这三项，下次部署就会用文件里的值覆盖线上。`keep_vars` 只能写在 wrangler **顶层**，写在 `env.production` 里无效。
 3. Worker → Access → All traffic。自定义域名在 Access 之后再绑。`workers_dev` 与 Preview URL 已在 `env.production` 关闭。
 4. Zero Trust 再加一条更具体的自托管应用，只放行 `/share`、`/share/status`、`/share/open`、`/share-assets`，策略 Bypass、包含 Everyone。路径要有边界，不要放行 `/`、`/assets/*`、`/api/*`。上线后用无痕窗口确认 `/share` 打开说明页，`/` 仍进入 Access。
 5. 先部署 Fidelius 代码，再在 Access 追加 GitHub 登录。Zero Trust 增加 GitHub IdP，完成 GitHub OAuth App 授权。Access 应用同时保留原来的邮箱登录。

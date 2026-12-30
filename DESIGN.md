@@ -17,12 +17,12 @@ fidelius/
 
 - `FIDELIUS` KV（配置里不写 namespace id；本地模拟，生产由部署自动创建）
 - `MASTER_KEY` secret
-- `BOOTSTRAP_ADMIN_EMAIL` var（生产由 Dashboard 注入，不要写进 `env.production.vars`）
-- `TEAM_DOMAIN`、`ACCESS_AUD` var（生产校验 Access JWT；校验后再向 Access get-identity 读取邮箱、登录方式与 GitHub 用户名；由 Dashboard 注入）
+- `BOOTSTRAP_ADMIN_EMAIL` var（生产由 Dashboard 注入；本地写在 `.dev.vars`。不要写进 `wrangler.jsonc`）
+- `TEAM_DOMAIN`、`ACCESS_AUD` var（生产校验 Access JWT；校验后再向 Access get-identity 读取邮箱、登录方式与 GitHub 用户名。只放在 Dashboard，不要写进 `wrangler.jsonc`）
 - `ASSETS`
 - `DEV_TOTP_BYPASS` 仅存在于本地 `.dev.vars`，不是 Worker 绑定，不要写进 `wrangler.jsonc`
 
-`vars` 对 named environment 不可继承。`env.production.vars` 只有 `ENVIRONMENT=production`。Dashboard 里的 `BOOTSTRAP_ADMIN_EMAIL`、`TEAM_DOMAIN`、`ACCESS_AUD` 靠 wrangler **顶层** `keep_vars` 以及部署命令 `--keep-vars` 保留，后续部署不得把这三项写进生产配置或改写线上值。`keep_vars` 写在 `env.*` 下会被忽略，下一次部署会删掉这些变量。生产构建会检查生成配置不含这三项。未做生产构建就部署时，顶层开发变量会覆盖它们。`MASTER_KEY` 是 Secret，部署不会删。
+`vars` 对 named environment 不可继承。顶层 `vars` 与 `env.production.vars` 都只保留 `ENVIRONMENT`。Dashboard 里的 `BOOTSTRAP_ADMIN_EMAIL`、`TEAM_DOMAIN`、`ACCESS_AUD` 不出现在 Wrangler 配置中，部署时靠顶层 `keep_vars` 以及 `--keep-vars` 原样保留。把这三项写进配置会在下次部署时改写线上值；不带 `--keep-vars` 则会删掉 Dashboard 里未写入配置的 plaintext var。`keep_vars` 写在 `env.*` 下会被忽略。生产构建会检查生成配置不含这三项。`MASTER_KEY` 是 Secret，部署不会删。
 
 ## KV 键
 

@@ -28,7 +28,7 @@ GitHub 登录以 get-identity 的 `idp.type === "github"` 判定。用户名优�
 
 `TEAM_DOMAIN` 与 `ACCESS_AUD` 为可选普通 var。未配置时仍按 JWT 自身的 `iss` 校验；若配置了则必须与令牌一致。不要把它们做成 Secret。
 
-本地开发使用 `wrangler.jsonc` 的 `access.dev` 模拟身份。若当前 Wrangler 不识别该字段，非 production 环境会回退到 `BOOTSTRAP_ADMIN_EMAIL`。生产必须设置 `ENVIRONMENT=production` 并启用 Access。不要把模拟身份用于生产。
+本地开发使用 `wrangler.jsonc` 的 `access.dev` 模拟身份。若当前 Wrangler 不识别该字段，非 production 环境会回退到 `.dev.vars` 中的 `BOOTSTRAP_ADMIN_EMAIL`。生产必须设置 `ENVIRONMENT=production` 并启用 Access。不要把模拟身份用于生产。`BOOTSTRAP_ADMIN_EMAIL`、`TEAM_DOMAIN`、`ACCESS_AUD` 的生产值只放在 Dashboard，不要写进 `wrangler.jsonc`。
 
 前端 `/api/*` 请求带 `X-Requested-With: XMLHttpRequest`，让 Access 在会话过期时对 AJAX 返回 401，而不是把 `fetch` 重定向到登录页。已进入应用后的 401 无业务码或 `unauthenticated` 会换成门禁页并整页刷新；`unlock_required` 仍走开锁，不重新登录。
 

@@ -54,7 +54,7 @@ KV 绑定不要写占位 id。部署时 Wrangler 会自动创建 `FIDELIUS` 命�
 4. Zero Trust 再加一条更具体的自托管应用，只放行 `/share`、`/share/status`、`/share/open`、`/share-assets`，策略 Bypass、包含 Everyone。路径要有边界，不要放行 `/`、`/assets/*`、`/api/*`。上线后用无痕窗口确认 `/share` 打开说明页，`/` 仍进入 Access。
 5. 先部署 Fidelius 代码，再在 Access 追加 GitHub 登录。Zero Trust 增加 GitHub IdP，完成 GitHub OAuth App 授权。Access 应用同时保留原来的邮箱登录。
 6. 策略须继续放行现有成员的 Access 邮箱，并放行将用 GitHub 登录的人。若现在只按公司邮箱域名放行，个人 GitHub 邮箱会被 Access 直接拒绝，到不了 Fidelius。不要收紧现有邮箱策略。可按 GitHub 组织或登录方式放行。
-7. 管理员为成员绑定的是 GitHub 用户名，不是 GitHub 邮箱。可填写用户名、`@用户名` 或用户主页。成员更改 GitHub 用户名后，须由管理员改绑。
+7. 管理员为成员绑定的是 GitHub 用户名，不是 GitHub 邮箱。可填写用户名、`@用户名` 或用户主页。成员更改 GitHub 用户名后，须由管理员改绑。已绑定 GitHub 用户名时，侧栏、个人资料和团队列表显示该用户名的 GitHub 头像。
 8. 首次引导仍用 `BOOTSTRAP_ADMIN_EMAIL` 做邮箱登录。不要先打开 GitHub 登录再部署代码。
 
 丢失 `MASTER_KEY` 无法恢复已有记录。不要把 `MASTER_KEY` 写进 `wrangler.jsonc`。顶层 `access.dev` 只给本地，不要当生产身份。

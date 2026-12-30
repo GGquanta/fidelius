@@ -36,6 +36,8 @@ GitHub 登录以 get-identity 的 `idp.type === "github"` 判定。用户名优�
 
 未登记身份返回 `{ code: "not_provisioned" }`。`GET /api/me` 把邮箱访客或 GitHub 用户名访客写入访客列表，供管理员在团队页开通或绑定。访客不是用户：不占 20 人名额、不能开锁、不能读记录。访客列表仅管理员可见。
 
+已绑定 GitHub 用户名时，浏览器用 `https://github.com/<username>.png` 加载公开头像，请求带 `referrerPolicy=no-referrer`。头像不经过 Worker，不写入 KV，也不把 Access 会话带到 GitHub。
+
 ## 信封加密
 
 `MASTER_KEY` 为 32 字节，通过 `wrangler secret put MASTER_KEY` 注入，禁止写入源码或 `wrangler.jsonc`。

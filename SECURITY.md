@@ -22,7 +22,7 @@
 
 ## Access
 
-生产环境必须启用 Cloudflare Access。Worker 优先使用 `ctx.access.getIdentity()` 读取邮箱。启用 Static Assets 时，内部 router **不会**把 `ctx.access` 传给用户 Worker；此时必须校验请求头 `Cf-Access-Jwt-Assertion`：用 JWT 的 `iss`（须为 `https://<team>.cloudflareaccess.com`）拉 JWKS，校验签名后再取 `email`。不要信任未校验的 `cf-access-authenticated-user-email`。
+生产环境必须启用 Cloudflare Access。Worker 优先使用 `ctx.access.getIdentity()` 读取邮箱。启用 Static Assets 时，内部 router **不会**把 `ctx.access` 传给用户 Worker；此时必须校验 Access JWT：优先读请求头 `Cf-Access-Jwt-Assertion`，请求头缺失时再读 Cookie `CF_Authorization`。用 JWT 的 `iss`（须为 `https://<team>.cloudflareaccess.com`）拉 JWKS，校验签名后再取 `email`。JWT 已通过校验但没有 `email` 时，用同一枚已校验令牌请求 `https://<team>.cloudflareaccess.com/cdn-cgi/access/get-identity`，只采用返回的 `email`。不要信任未校验的 Cookie、请求头或 `cf-access-authenticated-user-email`。
 
 `TEAM_DOMAIN` 与 `ACCESS_AUD` 为可选普通 var。未配置时仍按 JWT 自身的 `iss` 校验；若配置了则必须与令牌一致。不要把它们做成 Secret。
 

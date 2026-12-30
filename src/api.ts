@@ -160,7 +160,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (coalesce) {
     inflight.set(key, pending);
-    void pending.finally(() => inflight.delete(key));
+    void pending.then(
+      () => inflight.delete(key),
+      () => inflight.delete(key),
+    );
   }
   return pending;
 }

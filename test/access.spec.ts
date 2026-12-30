@@ -113,4 +113,149 @@ describe("production Access JWT", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("reads CF_Authorization when the JWT header is missing", async () => {
+    const { publicKey, privateKey } = await generateKeyPair("RS256");
+    const jwk = await exportJWK(publicKey);
+    jwk.kid = "k1";
+    jwk.alg = "RS256";
+    jwk.use = "sig";
+    const token = await new SignJWT({ email: "Admin@Example.com" })
+      .setProtectedHeader({ alg: "RS256", kid: "k1" })
+      .setIssuer(TEAM)
+      .setAudience(AUD)
+      .setExpirationTime("5m")
+      .sign(privateKey);
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith(`${TEAM}/cdn-cgi/access/certs`)) {
+        return Response.json({ keys: [jwk] });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const email = await resolveEmail(
+        new Request("https://fidelius.test/api/me", {
+          headers: { Cookie: `CF_Authorization=${token}` },
+        }),
+        env(),
+        {},
+      );
+      expect(email).toBe("admin@example.com");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("reads email from get-identity after a JWT without email is verified", async () => {
+    const { publicKey, privateKey } = await generateKeyPair("RS256");
+    const jwk = await exportJWK(publicKey);
+    jwk.kid = "k1";
+    jwk.alg = "RS256";
+    jwk.use = "sig";
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: "RS256", kid: "k1" })
+      .setIssuer(TEAM)
+      .setAudience(AUD)
+      .setExpirationTime("5m")
+      .sign(privateKey);
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith(`${TEAM}/cdn-cgi/access/certs`)) {
+        return Response.json({ keys: [jwk] });
+      }
+      if (url === `${TEAM}/cdn-cgi/access/get-identity`) {
+        const cookie = new Headers(init?.headers).get("Cookie") ?? "";
+        if (cookie !== `CF_Authorization=${token}`) {
+          return Response.json({ err: "no app token set" }, { status: 400 });
+        }
+        return Response.json({ email: "Github@Example.com" });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const email = await resolveEmail(
+        new Request("https://fidelius.test/api/me", {
+          headers: { "Cf-Access-Jwt-Assertion": token },
+        }),
+        env(),
+        {},
+      );
+      expect(email).toBe("github@example.com");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("rejects a verified JWT that still has no email", async () => {
+    const { publicKey, privateKey } = await generateKeyPair("RS256");
+    const jwk = await exportJWK(publicKey);
+    jwk.kid = "k1";
+    jwk.alg = "RS256";
+    jwk.use = "sig";
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: "RS256", kid: "k1" })
+      .setIssuer(TEAM)
+      .setAudience(AUD)
+      .setExpirationTime("5m")
+      .sign(privateKey);
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith(`${TEAM}/cdn-cgi/access/certs`)) {
+        return Response.json({ keys: [jwk] });
+      }
+      if (url === `${TEAM}/cdn-cgi/access/get-identity`) {
+        return Response.json({ err: "no app token set" }, { status: 400 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      await expect(
+        resolveEmail(
+          new Request("https://fidelius.test/api/me", {
+            headers: { "Cf-Access-Jwt-Assertion": token },
+          }),
+          env(),
+          {},
+        ),
+      ).rejects.toMatchObject({ status: 401, code: "unauthenticated" });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("does not accept get-identity email from an unverified token", async () => {
+    const originalFetch = globalThis.fetch;
+    let identityCalls = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === `${TEAM}/cdn-cgi/access/get-identity`) {
+        identityCalls += 1;
+        return Response.json({ email: "admin@example.com" });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      await expect(
+        resolveEmail(
+          new Request("https://fidelius.test/api/me", {
+            headers: { Cookie: "CF_Authorization=not-a-jwt" },
+          }),
+          env(),
+          {},
+        ),
+      ).rejects.toMatchObject({ status: 401, code: "unauthenticated" });
+      expect(identityCalls).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

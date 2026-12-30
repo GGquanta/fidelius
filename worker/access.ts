@@ -22,8 +22,37 @@ function configuredIssuer(env: Env): string {
   return normalizeTeamDomain(String(env.TEAM_DOMAIN ?? ""));
 }
 
+function readCookie(header: string | null, name: string): string {
+  if (!header) return "";
+  for (const part of header.split(";")) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    if (trimmed.slice(0, eq) === name) return trimmed.slice(eq + 1);
+  }
+  return "";
+}
+
+function accessToken(request: Request): string {
+  return request.headers.get("Cf-Access-Jwt-Assertion") || readCookie(request.headers.get("Cookie"), "CF_Authorization");
+}
+
+async function emailFromIdentity(issuer: string, token: string): Promise<string | null> {
+  try {
+    const response = await fetch(`${issuer}/cdn-cgi/access/get-identity`, {
+      headers: { Cookie: `CF_Authorization=${token}` },
+    });
+    if (!response.ok) return null;
+    const body = (await response.json()) as { email?: unknown };
+    const email = typeof body.email === "string" ? body.email : "";
+    return email ? normalizeEmail(email) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function emailFromAccessJwt(request: Request, env: Env): Promise<string | null> {
-  const token = request.headers.get("Cf-Access-Jwt-Assertion");
+  const token = accessToken(request);
   if (!token) return null;
 
   let claimedIss = "";
@@ -50,7 +79,8 @@ async function emailFromAccessJwt(request: Request, env: Env): Promise<string | 
       audience ? { issuer, audience } : { issuer },
     );
     const email = typeof payload.email === "string" ? payload.email : "";
-    return email ? normalizeEmail(email) : null;
+    if (email) return normalizeEmail(email);
+    return emailFromIdentity(issuer, token);
   } catch {
     return null;
   }
@@ -85,6 +115,7 @@ export async function resolveEmail(
       msg: "unauthenticated",
       code: "access_jwt",
       hasJwt: Boolean(request.headers.get("Cf-Access-Jwt-Assertion")),
+      hasCookie: Boolean(readCookie(request.headers.get("Cookie"), "CF_Authorization")),
       hasTeamVar: Boolean(configuredIssuer(env)),
       hasAudVar: Boolean(configuredAud(env)),
     }),

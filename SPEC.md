@@ -31,7 +31,7 @@ Fidelius 是部署在 Cloudflare Workers 上的小团队敏感信息保险库。
 
 ## 身份
 
-1. Cloudflare Access 校验身份并提供邮箱。Access 可用邮箱登录或 GitHub 登录。Fidelius 不自建 OAuth，也不按 GitHub 用户名认人，不区分这次是 GitHub 还是邮箱验证码。
+1. Cloudflare Access 校验身份并提供邮箱。Access 可用邮箱登录或 GitHub 登录。Fidelius 不自建 OAuth，也不按 GitHub 用户名认人，不区分这次是 GitHub 还是邮箱验证码。生产环境先校验 Access JWT；令牌里没有邮箱时，再用已校验令牌向 Access 读取身份邮箱。
 2. 内部用户表先按 Access 邮箱映射。未命中再按管理员绑定的 GitHub 邮箱映射。两边通常不是同一个邮箱。同一人的 GitHub 邮箱可以等于自己的 Access 邮箱。
 3. 用户表为空且登录邮箱等于 `BOOTSTRAP_ADMIN_EMAIL` 时，该人成为首任管理员并进入验证器绑定。GitHub 邮箱不能单独完成引导。
 4. 其他未登记邮箱得到 403，并记入访客列表（不占成员名额，上限 50）。未开通页展示本次登录邮箱。管理员可在团队页点开通，把该邮箱作为 Access 邮箱创建成员，显示名默认为邮箱 `@` 前一段，状态为 `pending_enroll`。若该邮箱来自 GitHub 登录，应绑定到已有成员，或填写另一个 Access 邮箱开通并把访客邮箱写成 GitHub 邮箱。

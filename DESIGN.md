@@ -18,7 +18,7 @@ fidelius/
 - `FIDELIUS` KV（配置里不写 namespace id；本地模拟，生产由部署自动创建）
 - `MASTER_KEY` secret
 - `BOOTSTRAP_ADMIN_EMAIL` var（生产由 Dashboard 注入，不要写进 `env.production.vars`）
-- `TEAM_DOMAIN`、`ACCESS_AUD` var（生产校验 Access JWT；由 Dashboard 注入）
+- `TEAM_DOMAIN`、`ACCESS_AUD` var（生产校验 Access JWT；JWT 无邮箱时再向 Access get-identity 取邮箱；由 Dashboard 注入）
 - `ASSETS`
 - `DEV_TOTP_BYPASS` 仅存在于本地 `.dev.vars`，不是 Worker 绑定，不要写进 `wrangler.jsonc`
 

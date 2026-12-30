@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { githubAvatarUrl } from "../src/githubAvatar";
+import { githubAvatarPixelSize, githubAvatarSrcSet, githubAvatarUrl } from "../src/githubAvatar";
 
 describe("GitHub avatar URL", () => {
-  it("builds a public avatar URL from a username", () => {
-    expect(githubAvatarUrl("Octocat", 72)).toBe("https://github.com/octocat.png?size=72");
+  it("requests three times the display size so retina screens stay sharp", () => {
+    expect(githubAvatarPixelSize(36)).toBe(108);
+    expect(githubAvatarPixelSize(40)).toBe(120);
+    expect(githubAvatarPixelSize(16)).toBe(64);
+    expect(githubAvatarUrl("Octocat", 36)).toBe("https://github.com/octocat.png?size=108");
+    expect(githubAvatarSrcSet("octocat", 36)).toBe(
+      "https://github.com/octocat.png?size=64 1x, https://github.com/octocat.png?size=72 2x, https://github.com/octocat.png?size=108 3x",
+    );
   });
 
   it("rejects names that are not GitHub logins", () => {
-    expect(githubAvatarUrl("https://github.com/octocat", 72)).toBe("");
-    expect(githubAvatarUrl("", 72)).toBe("");
+    expect(githubAvatarUrl("https://github.com/octocat", 36)).toBe("");
+    expect(githubAvatarUrl("", 36)).toBe("");
+    expect(githubAvatarSrcSet("https://github.com/octocat", 36)).toBe("");
   });
 });

@@ -17,22 +17,26 @@ fidelius/
 
 - `FIDELIUS` KV（配置里不写 namespace id；本地模拟，生产由部署自动创建）
 - `MASTER_KEY` secret
+- `GITHUB_CLIENT_SECRET` secret（GitHub 绑定换 token。只放 Dashboard Secret 或本地 `.dev.vars`，不要写进 `wrangler.jsonc`）
 - `BOOTSTRAP_ADMIN_EMAIL` var（生产由 Dashboard 注入；本地写在 `.dev.vars`。不要写进 `wrangler.jsonc`）
-- `TEAM_DOMAIN`、`ACCESS_AUD` var（生产校验 Access JWT；校验后再向 Access get-identity 读取邮箱、登录方式与 GitHub 用户名。只放在 Dashboard，不要写进 `wrangler.jsonc`）
+- `TEAM_DOMAIN`、`ACCESS_AUD` var（生产校验 Access JWT；校验后再向 Access get-identity 读取邮箱与登录方式。只放在 Dashboard，不要写进 `wrangler.jsonc`）
+- `GITHUB_CLIENT_ID` var（GitHub 绑定授权。生产放在 Dashboard，本地写在 `.dev.vars`。不要写进 `wrangler.jsonc`）
 - `ASSETS`
 - `DEV_TOTP_BYPASS` 仅存在于本地 `.dev.vars`，不是 Worker 绑定，不要写进 `wrangler.jsonc`
 
-`vars` 对 named environment 不可继承。顶层 `vars` 与 `env.production.vars` 都只保留 `ENVIRONMENT`。Dashboard 里的 `BOOTSTRAP_ADMIN_EMAIL`、`TEAM_DOMAIN`、`ACCESS_AUD` 不出现在 Wrangler 配置中，部署时靠顶层 `keep_vars` 以及 `--keep-vars` 原样保留。把这三项写进配置会在下次部署时改写线上值；不带 `--keep-vars` 则会删掉 Dashboard 里未写入配置的 plaintext var。`keep_vars` 写在 `env.*` 下会被忽略。生产构建会检查生成配置不含这三项。`MASTER_KEY` 是 Secret，部署不会删。
+`vars` 对 named environment 不可继承。顶层 `vars` 与 `env.production.vars` 都只保留 `ENVIRONMENT`。Dashboard 里的 `BOOTSTRAP_ADMIN_EMAIL`、`TEAM_DOMAIN`、`ACCESS_AUD`、`GITHUB_CLIENT_ID` 不出现在 Wrangler 配置中，部署时靠顶层 `keep_vars` 以及 `--keep-vars` 原样保留。把这些项写进配置会在下次部署时改写线上值；不带 `--keep-vars` 则会删掉 Dashboard 里未写入配置的 plaintext var。`keep_vars` 写在 `env.*` 下会被忽略。生产构建会检查生成配置不含这四项。`MASTER_KEY` 与 `GITHUB_CLIENT_SECRET` 是 Secret，部署不会删。
 
 ## KV 键
 
 | 键 | 内容 |
 | --- | --- |
 | `meta:users` | `{ ids: string[], count: number }` |
-| `meta:visitors` | `{ items: { email, githubUsername?, firstSeenAt, lastSeenAt }[] }` 最多 50 |
+| `meta:visitors` | `{ items: { email, firstSeenAt, lastSeenAt }[] }` 最多 50 |
 | `user:{id}` | 用户元数据 |
 | `user:email:{email}` | `{ userId }` |
-| `user:github:{username}` | `{ userId }` |
+| `user:github-email:{email}` | `{ userId }`，GitHub 登录按首选邮箱查找 |
+| `user:github-login:{username}` | `{ userId }`，只保证用户名唯一，不参与登录 |
+| `user:github-id:{id}` | `{ userId }`，只保证 GitHub 用户 ID 唯一，不参与登录 |
 | `totp:{userId}` | 加密 TOTP |
 | `recovery:{userId}` | 加密恢复码哈希 |
 | `record:{id}` | 记录元数据 + 密文 |
@@ -42,6 +46,8 @@ fidelius/
 | `unlock:{userId}` | `{ token, exp }` TTL 600 |
 | `lockout:{userId}` | `{ fails, until? }` |
 | `enroll:{userId}` | 绑定过程中的临时 TOTP 明文，TTL 600 |
+| `github-oauth:{sha256}` | 加密的 GitHub 授权状态：`userId`、`state`、PKCE verifier、`redirectUri`、`exp`。TTL 600 |
+| `github-oauth-user:{userId}` | 该成员当前未完成授权的 state 哈希 |
 | `linkrec:{recordId}` | 所有者管理的临时链接：`tokenHash`、加密后的 token、`burn`、`expiresAt`、`openedAt`、`createdAt` |
 | `link:{sha256}` | 公开查找。含创建当时的标题、描述、分类、`fieldMeta`、`wrappedDek`、`secretsCipher`，以及 `recordId`、`ownerId`、`burn`、`expiresAt`、`openedAt`、`createdAt`。不含原始 token |
 
@@ -56,6 +62,9 @@ interface User {
   id: string;
   email: string;
   githubUsername?: string;
+  githubId?: string;
+  githubName?: string;
+  preferredEmail?: string;
   displayName: string;
   role: "admin" | "member";
   status: "pending_enroll" | "active" | "disabled";
@@ -65,7 +74,6 @@ interface User {
 
 interface Visitor {
   email: string;
-  githubUsername?: string;
   firstSeenAt: string;
   lastSeenAt: string;
 }
@@ -105,8 +113,11 @@ interface VaultRecord {
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/me` | 当前用户、开锁状态、`unlockExpiresAt`、`recoveryRemaining`。用户含可选 `githubUsername`。未开通时仍返回本次登录 `email`；GitHub 登录同时返回 `githubUsername` |
-| PATCH | `/api/me` | `{ displayName }`，改自己的显示名 |
+| GET | `/api/me` | 当前用户、开锁状态、`unlockExpiresAt`、`recoveryRemaining`。用户含可选 `githubUsername`、`githubId`、`githubName` 与 `preferredEmail`。未开通时仍返回本次登录 `email`；GitHub 登录同时返回 `method: "github"` |
+| PATCH | `/api/me` | `{ displayName }`。只改自己的显示名。提交 GitHub 字段则整单拒绝 |
+| POST | `/api/me/github/start` | 已绑定验证器的成员开始 GitHub 授权。返回 `{ url }`，含明确的 Fidelius `redirect_uri`、`state` 与 PKCE |
+| GET | `/api/github/callback` | GitHub 授权回调。仍走 Access。校验 `state` 与当前成员后换 token，读取 `login`、用户 ID、昵称与已验证主邮箱并写入，随后丢弃 token，再跳到 `/github-bind` |
+| DELETE | `/api/me/github` | 清空自己的 GitHub 绑定 |
 | POST | `/api/enroll/start` | 开始绑定验证器，返回 otpauth |
 | POST | `/api/enroll/confirm` | `{ code }`，返回 `{ user, recoveryCodes }` |
 | POST | `/api/enroll/reset/start` | `{ code }` 或 `{ recoveryCode }`，核对后开始更换验证器，返回 otpauth |
@@ -123,12 +134,9 @@ interface VaultRecord {
 | POST | `/api/records/:id/share` | `{ userId }` |
 | DELETE | `/api/records/:id/share/:userId` | 收回 |
 | GET | `/api/records/:id/audit` | 审计，`?offset=&limit=`，默认每页 10 条，`limit` 上限 10；返回 `{ entries, total }` |
-| GET | `/api/users` | admin 含 `users`、`visitors`、`limit`、`occupied`，用户含可选 `githubUsername`；成员只得可分享的 `active` 摘要，无访客、无他人 GitHub 用户名 |
-| POST | `/api/users` | `{ email, displayName, githubUsername? }` |
-| POST | `/api/users/provision` | `{ email }`，将邮箱访客开通为待绑定成员，访客邮箱作为 Access 邮箱。GitHub 访客不能走这条 |
-| POST | `/api/users/bind-github` | `{ githubUsername, userId }`，把 GitHub 访客用户名绑到已有成员 |
-| POST | `/api/users/provision-github` | `{ githubUsername, accessEmail, displayName }`，用 Access 邮箱开通，并把访客用户名写成 GitHub 用户名 |
-| POST | `/api/users/:id/github` | `{ githubUsername }`，设置、改绑或清空 GitHub 用户名。空字符串表示清空。可提交用户名、`@用户名` 或 GitHub 用户主页 |
+| GET | `/api/users` | admin 含 `users`、`visitors`、`limit`、`occupied`，用户含可选 `githubUsername`、`githubId`、`githubName` 与 `preferredEmail`；成员只得可分享的 `active` 摘要，无访客、无他人 GitHub 信息 |
+| POST | `/api/users` | `{ email, displayName }` |
+| POST | `/api/users/provision` | `{ email }`，将邮箱访客开通为待绑定成员，访客邮箱作为 Access 邮箱 |
 | POST | `/api/users/:id/disable` | 停用 |
 | POST | `/api/users/:id/recovery` | 管理员。`{ code }` 为管理员自己的当前验证码，核对通过后为其他 `active` 成员追加一条恢复码，返回 `{ recoveryCode }`。不建立开锁会话。不能为自己签发。再次签发只作废上一条未使用的管理员恢复码 |
 | POST | `/api/records/:id/link` | 须开锁。`{ expiresIn: "1d"\|"7d"\|"30d"\|"90d", burn?: boolean }`，`burn` 缺省 `true`。已有未过期链接返回 `409 link_exists` |
@@ -139,7 +147,7 @@ interface VaultRecord {
 
 `GET /api/records/:id`：所有者已开锁时 `link` 含 `token`；所有者未开锁时 `link` 不含 `token`；没有链接时 `link` 为 `null`。其他访问者不返回 `link`。列表不返回 `link`。
 
-错误码：`not_provisioned`、`pending_enroll`、`disabled`、`forbidden`、`totp_invalid`、`totp_locked`、`unlock_required`、`user_limit`、`user_has_records`、`not_found`、`validation`、`link_exists`。
+错误码：`not_provisioned`、`pending_enroll`、`disabled`、`forbidden`、`totp_invalid`、`totp_locked`、`unlock_required`、`user_limit`、`user_has_records`、`not_found`、`validation`、`link_exists`、`unauthenticated`、`github_email_missing`、`github_oauth_unconfigured`、`github_oauth_invalid`、`github_denied`。
 
 ## 界面
 
@@ -147,7 +155,7 @@ interface VaultRecord {
 
 旋钮：方差 7、动效 5、密度 5。
 
-路由：`/` 概览，`/vault` 保险库（`?category=` `?q=`），`/new` 新建条目（`?category=` 预选分类，缺省为通用），`/records/:id` 详情，`/records/:id/edit` 编辑，`/users` 团队（admin），`/share` 临时查看（公开，不进应用壳；token 在网址片段）。
+路由：`/` 概览，`/vault` 保险库（`?category=` `?q=`），`/new` 新建条目（`?category=` 预选分类，缺省为通用），`/records/:id` 详情，`/records/:id/edit` 编辑，`/users` 团队（admin），`/github-bind` GitHub 授权结果，`/share` 临时查看（公开，不进应用壳；token 在网址片段）。
 
 ### 令牌
 
@@ -230,7 +238,7 @@ interface VaultRecord {
 - 保险库：12px 分组标题（与工作台、管理同一档 tracking tertiary）+ 可展开树。父行是「全部」+ 总数 + 折页箭头（展开 ChevronDown，收起 ChevronLeft）；子项为 10 个分类（20px 瓷砖、名称、计数），相对父行左缩进 12px，不要左侧竖轨，不再重复「全部」。子项行高 36px，左右内边距 12px，与父行同档，行距 12px。点选写入 `/vault?category=`。选中全部时高亮父行，选中分类时高亮对应子项。展开收起用 `grid-template-rows` 180ms，收起时子项完全裁切；不做交错飞入
 - 侧栏未选中项 hover 用 ink 以 16% 混入透明底（暗色 20%），在毛玻璃上才能读出；不用 `--hover`（与 canvas 过近）。选中仍为 accent-soft。
 - admin 见团队：12px 分组标题「管理」+ 团队
-- 底：用户卡可点（圆印、显示名、角色），打开个人资料面板。卡本身有边框，不是一条裸 footer。已绑定 GitHub 用户名时，圆印改为该用户名的 GitHub 头像；未绑定或加载失败时仍用显示名首字。头像按显示边长的 3 倍像素向 GitHub 请求，最少 64px，避免高分屏发糊
+- 底：用户卡可点（圆印、显示名、角色），打开个人资料面板。卡本身有边框，不是一条裸 footer。已填写 GitHub 用户名时，圆印改为该用户名的 GitHub 头像；未填写或加载失败时仍用显示名首字。头像按显示边长的 3 倍像素向 GitHub 请求，最少 64px，避免高分屏发糊
 
 选中用 accent-soft 铺底，不用左侧色条。`md` 起顶栏左搜索、右主题切换与设置（图标按钮，`fx-hover rounded-box`，40px 触控）。设置打开时该按钮为 `bg-accent-soft text-accent-ink`。主题不进设置面板。主栏 `main` 带品牌氛围光，保险库、详情、新建、团队与概览同一层纸面光。开锁不出现在侧栏、顶栏、概览、保险库列表。主纸外边距窄屏 `px-4 py-5`，`md` 起 `px-6 py-6`。
 
@@ -285,11 +293,11 @@ interface VaultRecord {
 
 表单：与详情同宽的 surface 纸面，返回在纸外。纸内字段区只用边框与 canvas 底，不加阴影。新建用 10 分类选择网格，默认分类为通用；从保险库某分类页签或空状态进入时带 `?category=` 预选该分类。编辑时分类只读（瓷砖 + 名称，不是禁用网格）。未开锁可改并保存标题与描述，不展示字段列表；字段区换成相对 surface 纸面可辨的 `sunken` 大卡（高度约 320px），文案居中「字段已封存。开锁后才能改。」；已开锁才显示字段并可改。保存：未开锁只提交标题和描述；已开锁提交标题、描述和字段，不传分类。提示：未开锁写「分类创建后不能改。未开锁时保存只提交标题和描述；开锁后才能改字段。」；已开锁写「分类创建后不能改。已开锁，保存会写入标题、描述和字段。」编辑页同样有返回。中途开锁只补字段明文，不覆盖已改的标题与描述。
 
-团队：同宽 surface 纸面，无返回。纸内抬头（标题 + 名额计数）+ 20 格进度 + 添加表单 + 未开通列表（有访客才出现）+ 成员列表。输入框用 canvas 底，标签在输入框上方。添加表单为 Access 邮箱、显示名、可选 GitHub 用户名与添加成员；不填 GitHub 用户名时添加步骤与原来相同。用户名栏可填用户名、`@用户名` 或 GitHub 用户主页。输入与主按钮同高 40px；「添加成员」左侧加人印。窄屏改为上下排列。未开通列表上方写明：邮箱访客可直接开通；GitHub 访客应使用「绑定」或「用 Access 邮箱开通」。未开通行与成员行同一套网格：左 36px 正圆首字印（邮箱访客取邮箱首字，GitHub 访客取用户名首字）`shrink-0`。邮箱访客展示邮箱；GitHub 访客展示用户名，有邮箱时接在后面。身份后紧跟状态标签「未开通」（`sunken` + `text-muted`，不是操作）。邮箱访客的「开通」保留一键操作，贴在该行右端，与身份行对齐，`accent-soft` / `accent-ink`，左侧加人印，内边距 `px-2 py-1`。GitHub 访客不显示一键开通，同侧为「绑定」与「用 Access 邮箱开通」，`whitespace-nowrap`，窄屏允许折行。「绑定」打开弹层，用自定义 `Select` 选择待绑定或已绑定成员；对方已有别的 GitHub 用户名时须确认覆盖。「用 Access 邮箱开通」打开弹层，填写 Access 邮箱和显示名。首次访问时间独占第二行。访客不计入名额。成员行身份与操作分区：显示名后紧跟状态标签（已绑定 / 待绑定 / 已停用），标签不是操作、不与「停用」捆在一起；「停用」单独贴在该行内容区右端，与姓名行对齐，`sunken` 浅底 + ink 字（不用删除的 `danger-soft`，也不跟状态标签撞色），左侧减人印，内边距 `px-2 py-1`。已绑定且不是当前管理员本人时，在「停用」左侧加「签发恢复码」：`peach` 浅底，左侧救生圈印，同样 `px-2 py-1`、`whitespace-nowrap`。未绑定、已停用、自己这一行不显示签发。待绑定和已绑定成员显示「GitHub 用户名」，已停用不显示。点按后打开弹层填写、改绑或清空。已有 GitHub 用户名时，改绑须确认覆盖。签发恢复码仍直接确认，不走开锁面板，也不因此开锁。确认写明：追加一条、对方原有恢复码仍有效、明文只显示一次、再次签发只作废上一条还没用过的管理员恢复码、验证器已丢失时让对方用这条码更换验证器。确认里填写管理员自己的 6 位验证码，按钮在满 6 位后才可点。确认后同一弹层展示这一条码，可复制、下载，主按钮「已交给对方」。关闭后不能再看；没交出去就再签发一次。Access 邮箱与时间独占条目第二行，有 GitHub 用户名时接在 Access 邮箱后面，并在「GitHub 用户名」旁显示 16px 圆形 GitHub 头像，图片按 3 倍像素加载，从姓名列起铺到行尾（含停用下方）。显示名与邮箱 `min-w-0` 过长截断。状态标签与「停用」「签发恢复码」「开通」「绑定」「用 Access 邮箱开通」「GitHub 用户名」`whitespace-nowrap shrink-0`，不拆字、不挤扁圆印。窄屏时成员行操作折到显示名下一行，显示名保持可读。邮箱、GitHub 用户名与时间再下一行，按段换行，用户名整段不拆开。
+团队：同宽 surface 纸面，无返回。纸内抬头（标题 + 名额计数）+ 20 格进度 + 添加表单 + 未开通列表（有访客才出现）+ 成员列表。输入框用 canvas 底，标签在输入框上方。添加表单为 Access 邮箱、显示名与添加成员。输入与主按钮同高 40px；「添加成员」左侧加人印。窄屏改为上下排列。未开通列表上方写明：邮箱访客可直接开通。未开通行与成员行同一套网格：左 36px 正圆首字印（取邮箱首字）`shrink-0`。访客展示邮箱。身份后紧跟状态标签「未开通」（`sunken` + `text-muted`，不是操作）。「开通」贴在该行右端，与身份行对齐，`accent-soft` / `accent-ink`，左侧加人印，内边距 `px-2 py-1`。首次访问时间独占第二行。访客不计入名额。成员行身份与操作分区：显示名后紧跟状态标签（已绑定 / 待绑定 / 已停用），标签不是操作、不与「停用」捆在一起；「停用」单独贴在该行内容区右端，与姓名行对齐，`sunken` 浅底 + ink 字（不用删除的 `danger-soft`，也不跟状态标签撞色），左侧减人印，内边距 `px-2 py-1`。已绑定且不是当前管理员本人时，在「停用」左侧加「签发恢复码」：`peach` 浅底，左侧救生圈印，同样 `px-2 py-1`、`whitespace-nowrap`。未绑定、已停用、自己这一行不显示签发。签发恢复码仍直接确认，不走开锁面板，也不因此开锁。确认写明：追加一条、对方原有恢复码仍有效、明文只显示一次、再次签发只作废上一条还没用过的管理员恢复码、验证器已丢失时让对方用这条码更换验证器。确认里填写管理员自己的 6 位验证码，按钮在满 6 位后才可点。确认后同一弹层展示这一条码，可复制、下载，主按钮「已交给对方」。关闭后不能再看；没交出去就再签发一次。Access 邮箱与时间独占条目第二行，有 GitHub 用户名时接在 Access 邮箱后面，并在用户名旁显示 16px 圆形 GitHub 头像，图片按 3 倍像素加载；有 GitHub 昵称与首选邮箱时再接在后面。管理员只能看这些 GitHub 信息，不能改。从姓名列起铺到行尾（含停用下方）。显示名与邮箱 `min-w-0` 过长截断。状态标签与「停用」「签发恢复码」「开通」`whitespace-nowrap shrink-0`，不拆字、不挤扁圆印。窄屏时成员行操作折到显示名下一行，显示名保持可读。邮箱、GitHub 用户名、首选邮箱与时间再下一行，按段换行，用户名整段不拆开。
 
-绑定页左说明右 QR 瓷砖，6 格验证码；核对通过后进入第二步展示 10 条恢复码，可下载、复制，点「已保存」进入保险库。竖向内边距窄屏 `py-8`，`md` 起 `py-16`。QR 用当前 accent，须转成 hex 再交给 `qrcode`（该库不接受 `hsl()`）。空状态用大号分类瓷砖 + 当前分类用途说明 + 新建条目。开锁为居中 `--elev-5` 面板，打开即聚焦第一格验证码，支持粘贴整串；「无法使用验证器？」切换为恢复码输入并聚焦该框。提交「开锁」左侧开锁印。个人资料同样是居中 `--elev-5` 面板：抬头圆印在已绑定 GitHub 用户名时改为该用户名的 GitHub 头像，否则用显示名首字。头像同样按显示边长的 3 倍像素加载。显示名可改（1–32 字），Access 邮箱与角色只读，已绑定则再只读展示 GitHub 用户名，并在用户名旁显示同一张头像，显示恢复码剩余条数，可生成或重新生成恢复码，可更换验证器。设置面板同档居中 `--elev-5`，略宽（约 440px）：抬头设置瓷砖 + 「设置」+ 「只保存在这台浏览器」；分组「安全」下一张描边分组卡，两行开关（定时封存、离开页面时封存；后者默认关），第一行内三档滑块（15 / 30 / 60 秒）：`sunken` 轨道 + accent 圆钮，无抬升阴影；档位名在轨道下方，选中为 ink、其余 tertiary。开关即时写入 `localStorage` 键 `fidelius-settings`，无保存按钮。弹层用 portal 挂到 `document.body`，避开侧栏 `backdrop-filter` 的 stacking context；全屏 `ink/40` 遮罩，面板在视口居中，`z-50`。点遮罩或 Escape 关闭。更换验证器：当前 6 位数字或一条恢复码，再扫新二维码并填写新码，最后保存新恢复码。详情分享名单只列出 `active` 成员。
+绑定页左说明右 QR 瓷砖，6 格验证码；核对通过后进入第二步展示 10 条恢复码，可下载、复制，点「已保存」进入保险库。竖向内边距窄屏 `py-8`，`md` 起 `py-16`。QR 用当前 accent，须转成 hex 再交给 `qrcode`（该库不接受 `hsl()`）。空状态用大号分类瓷砖 + 当前分类用途说明 + 新建条目。开锁为居中 `--elev-5` 面板，打开即聚焦第一格验证码，支持粘贴整串；「无法使用验证器？」切换为恢复码输入并聚焦该框。提交「开锁」左侧开锁印。个人资料同样是居中 `--elev-5` 面板：抬头圆印在已绑定 GitHub 用户名时改为该用户名的 GitHub 头像，否则用显示名首字。头像同样按显示边长的 3 倍像素加载。显示名可改（1–32 字），Access 邮箱与角色只读。GitHub 信息只读展示。未绑定显示「绑定 GitHub」；已绑定显示用户名、头像、昵称、用户 ID、首选邮箱，以及「更换 GitHub」「清空 GitHub」。点绑定或更换后打开授权窗口，回调落到 `/github-bind`。该页写明成功或失败；成功时展示写入的用户名和首选邮箱。原资料页在授权完成后刷新。不能手填这些字段。昵称不覆盖显示名。显示恢复码剩余条数，可生成或重新生成恢复码，可更换验证器。设置面板同档居中 `--elev-5`，略宽（约 440px）：抬头设置瓷砖 + 「设置」+ 「只保存在这台浏览器」；分组「安全」下一张描边分组卡，两行开关（定时封存、离开页面时封存；后者默认关），第一行内三档滑块（15 / 30 / 60 秒）：`sunken` 轨道 + accent 圆钮，无抬升阴影；档位名在轨道下方，选中为 ink、其余 tertiary。开关即时写入 `localStorage` 键 `fidelius-settings`，无保存按钮。弹层用 portal 挂到 `document.body`，避开侧栏 `backdrop-filter` 的 stacking context；全屏 `ink/40` 遮罩，面板在视口居中，`z-50`。点遮罩或 Escape 关闭。更换验证器：当前 6 位数字或一条恢复码，再扫新二维码并填写新码，最后保存新恢复码。详情分享名单只列出 `active` 成员。
 
-文案用中文。按钮动词与结果一致：开锁、封存、复制、下载、分享、收回、保存、已保存、开通、绑定、重新登录、签发恢复码、已交给对方。禁止营销套话、文言和直译腔。
+文案用中文。按钮动词与结果一致：开锁、封存、复制、下载、分享、收回、保存、已保存、开通、绑定、绑定 GitHub、更换 GitHub、清空 GitHub、重新登录、签发恢复码、已交给对方。禁止营销套话、文言和直译腔。
 
 固定用语：
 
@@ -322,6 +330,7 @@ interface VaultRecord {
 - `UnlockPanel` 开锁面板
 - `Modal` 全屏遮罩弹层
 - `ProfilePanel` 个人资料
+- `GithubBindPage` GitHub 授权结果
 - `SettingsPanel` 本机设置
 - `Toggle` 开关
 - `EmptyState` `FieldBlock`
@@ -330,7 +339,7 @@ interface VaultRecord {
 
 ### 状态
 
-骨架、空保险库、未开通、待绑定、登录已过期、TOTP 错误、锁定、无权限、删除确认。未开通页展示本次登录邮箱；GitHub 登录同时展示用户名。邮箱登录说明请管理员按 Access 邮箱开通；GitHub 登录说明请管理员绑定该用户名。
+骨架、空保险库、未开通、待绑定、登录已过期、TOTP 错误、锁定、无权限、删除确认。未开通页展示本次登录邮箱。邮箱登录说明请管理员按 Access 邮箱开通；GitHub 登录说明先用 Access 邮箱登录，再到个人资料绑定 GitHub。
 
 加载 ≠ 空。数据未到时用与终态同形的骨架占位；空才写「暂无记录」。禁止用 `0`、`…`、「加载中」顶真实数字或标题。
 
@@ -344,7 +353,7 @@ interface VaultRecord {
 - 团队：抬头计数、进度条、若干成员行
 - 侧栏：保险库与分类计数
 
-写操作进行中：按钮 `busy`（禁用 + `aria-busy` + 左侧 `.fx-spin`），标签仍是原动词，不改成「保存中」。进行中忽略再次提交。覆盖保存、开锁、封存、分享、收回、删除、添加成员、开通、绑定 GitHub 用户名、用 Access 邮箱开通、停用、签发恢复码、绑定「继续」、资料保存。
+写操作进行中：按钮 `busy`（禁用 + `aria-busy` + 左侧 `.fx-spin`），标签仍是原动词，不改成「保存中」。进行中忽略再次提交。覆盖保存、开锁、封存、分享、收回、删除、添加成员、开通、停用、签发恢复码、绑定「继续」、资料保存。
 
 复制成功用带勾的短提示。删除必须确认。
 

@@ -19,6 +19,9 @@ export interface User {
   id: string;
   email: string;
   githubUsername?: string | null;
+  githubId?: string | null;
+  githubName?: string | null;
+  preferredEmail?: string | null;
   displayName: string;
   role: UserRole;
   status: UserStatus;
@@ -72,7 +75,6 @@ export interface AuditEntry {
 
 export interface Visitor {
   email: string;
-  githubUsername?: string;
   firstSeenAt: string;
   lastSeenAt: string;
 }
@@ -81,14 +83,14 @@ export class ApiClientError extends Error {
   code: string;
   status: number;
   email?: string;
-  githubUsername?: string;
+  method?: string;
 
-  constructor(message: string, code: string, status: number, email?: string, githubUsername?: string) {
+  constructor(message: string, code: string, status: number, email?: string, method?: string) {
     super(message);
     this.code = code;
     this.status = status;
     this.email = email;
-    this.githubUsername = githubUsername;
+    this.method = method;
   }
 }
 
@@ -137,7 +139,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       }
       throw new ApiClientError("请求失败", "error", res.status);
     }
-    let body: { error?: string; code?: string; email?: string; githubUsername?: string | null } & T;
+    let body: { error?: string; code?: string; email?: string; method?: string | null } & T;
     try {
       body = (await res.json()) as { error?: string; code?: string } & T;
     } catch {
@@ -156,7 +158,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         body.code ?? "error",
         res.status,
         typeof body.email === "string" ? body.email : undefined,
-        typeof body.githubUsername === "string" ? body.githubUsername : undefined,
+        typeof body.method === "string" ? body.method : undefined,
       );
     }
     return body;
@@ -183,7 +185,7 @@ export function getMe() {
       return {
         user: null,
         email: error.email ?? "",
-        githubUsername: error.githubUsername ?? "",
+        method: error.method ?? "",
         unlocked: false,
         unlockExpiresAt: null,
         recoveryRemaining: 0,
@@ -231,11 +233,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ code }),
     }),
-  updateMe: (displayName: string) =>
+  updateMe: (input: { displayName: string }) =>
     request<{ user: User }>("/api/me", {
       method: "PATCH",
-      body: JSON.stringify({ displayName }),
+      body: JSON.stringify(input),
     }),
+  startGithubBind: () => request<{ url: string }>("/api/me/github/start", { method: "POST" }),
+  clearGithubBind: () => request<{ user: User }>("/api/me/github", { method: "DELETE" }),
   records: (params?: { category?: string; q?: string }) => {
     const search = new URLSearchParams();
     if (params?.category) search.set("category", params.category);
@@ -281,30 +285,15 @@ export const api = {
       limit?: number;
       occupied?: number;
     }>("/api/users"),
-  createUser: (email: string, displayName: string, githubUsername?: string) =>
+  createUser: (email: string, displayName: string) =>
     request<{ user: User }>("/api/users", {
       method: "POST",
-      body: JSON.stringify({ email, displayName, githubUsername }),
+      body: JSON.stringify({ email, displayName }),
     }),
   provisionUser: (email: string) =>
     request<{ user: User }>("/api/users/provision", {
       method: "POST",
       body: JSON.stringify({ email }),
-    }),
-  bindGithub: (githubUsername: string, userId: string) =>
-    request<{ user: User }>("/api/users/bind-github", {
-      method: "POST",
-      body: JSON.stringify({ githubUsername, userId }),
-    }),
-  provisionGithub: (githubUsername: string, accessEmail: string, displayName: string) =>
-    request<{ user: User }>("/api/users/provision-github", {
-      method: "POST",
-      body: JSON.stringify({ githubUsername, accessEmail, displayName }),
-    }),
-  setGithubUsername: (id: string, githubUsername: string) =>
-    request<{ user: User }>(`/api/users/${id}/github`, {
-      method: "POST",
-      body: JSON.stringify({ githubUsername }),
     }),
   disableUser: (id: string) =>
     request<{ user: User }>(`/api/users/${id}/disable`, { method: "POST" }),

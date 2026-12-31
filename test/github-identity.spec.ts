@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizeGithubUsername, usernameFromIdentity } from "../worker/github";
+import { normalizeGithubUsername } from "../worker/github";
+import { ApiError } from "../worker/types";
 
 describe("GitHub username parsing", () => {
   it("accepts a username, @username, and profile URL", () => {
@@ -9,11 +10,8 @@ describe("GitHub username parsing", () => {
     expect(normalizeGithubUsername("github.com/Octocat-Member/")).toBe("octocat-member");
   });
 
-  it("reads login from Access GitHub name shapes", () => {
-    expect(usernameFromIdentity({ name: "octocat-member" })).toBe("octocat-member");
-    expect(usernameFromIdentity({ name: "debuggingfuture (Vincent)" })).toBe("debuggingfuture");
-    expect(usernameFromIdentity({ name: "Yuta Natsume (sinofseven)" })).toBe("sinofseven");
-    expect(usernameFromIdentity({ login: "Octocat-Member", name: "The Octocat" })).toBe("octocat-member");
-    expect(usernameFromIdentity({ name: "The Octocat" })).toBe("");
+  it("rejects names that are not GitHub logins", () => {
+    expect(() => normalizeGithubUsername("The Octocat")).toThrow(ApiError);
+    expect(() => normalizeGithubUsername("https://example.com/octocat")).toThrow(ApiError);
   });
 });

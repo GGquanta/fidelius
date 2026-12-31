@@ -1,9 +1,11 @@
+import type { ReactNode } from "react";
 import { createBrowserRouter, Navigate, Outlet, RouterProvider } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { DashboardPage } from "./pages/Dashboard";
 import { EnrollPage, GatePage, SessionExpiredPage, SessionLoading } from "./pages/Gate";
 import { RecordDetailPage } from "./pages/RecordDetail";
 import { RecordFormPage } from "./pages/RecordForm";
+import { GithubBindPage } from "./pages/GithubBind";
 import { UsersPage } from "./pages/Users";
 import { VaultPage } from "./pages/Vault";
 import { SessionProvider, useSession } from "./session";
@@ -15,8 +17,8 @@ function UsersGate() {
   return user?.role === "admin" ? <UsersPage /> : <Navigate to="/" replace />;
 }
 
-function Shell() {
-  const { code, user, error, loginEmail, loginGithubUsername } = useSession();
+function SessionGate({ children }: { children: ReactNode }) {
+  const { code, user, error, loginEmail, loginMethod } = useSession();
 
   if (code === "loading") {
     return <SessionLoading />;
@@ -32,8 +34,8 @@ function Shell() {
       <GatePage
         title="账号尚未开通"
         body={
-          loginGithubUsername
-            ? `当前 GitHub 用户名是 ${loginGithubUsername}${loginEmail ? `，登录邮箱是 ${loginEmail}` : ""}。请联系管理员绑定该用户名。`
+          loginMethod === "github"
+            ? `${loginEmail ? `当前 GitHub 登录邮箱是 ${loginEmail}。` : ""}请先用 Access 邮箱登录，再到个人资料绑定 GitHub。`
             : loginEmail
               ? `当前登录邮箱是 ${loginEmail}。请联系管理员按 Access 邮箱开通。`
               : "请联系管理员开通账号。"
@@ -48,11 +50,33 @@ function Shell() {
     return <EnrollPage />;
   }
 
+  return children;
+}
+
+function Shell() {
   return (
-    <AppShell>
-      <Outlet />
-    </AppShell>
+    <SessionGate>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </SessionGate>
   );
+}
+
+function GithubBindRoute() {
+  const { code, error } = useSession();
+
+  if (code === "loading") {
+    return <SessionLoading />;
+  }
+  if (code === "unauthenticated") {
+    return <SessionExpiredPage />;
+  }
+  if (error) {
+    return <GatePage title="无法连接" body={error} />;
+  }
+
+  return <GithubBindPage />;
 }
 
 function Root() {
@@ -60,7 +84,7 @@ function Root() {
     <SettingsProvider>
       <ToastHost>
         <SessionProvider>
-          <Shell />
+          <Outlet />
         </SessionProvider>
       </ToastHost>
     </SettingsProvider>
@@ -72,13 +96,19 @@ const router = createBrowserRouter([
     path: "/",
     element: <Root />,
     children: [
-      { index: true, element: <DashboardPage /> },
-      { path: "vault", element: <VaultPage /> },
-      { path: "new", element: <RecordFormPage /> },
-      { path: "records/:id", element: <RecordDetailPage /> },
-      { path: "records/:id/edit", element: <RecordFormPage /> },
-      { path: "users", element: <UsersGate /> },
-      { path: "*", element: <Navigate to="/" replace /> },
+      { path: "github-bind", element: <GithubBindRoute /> },
+      {
+        element: <Shell />,
+        children: [
+          { index: true, element: <DashboardPage /> },
+          { path: "vault", element: <VaultPage /> },
+          { path: "new", element: <RecordFormPage /> },
+          { path: "records/:id", element: <RecordDetailPage /> },
+          { path: "records/:id/edit", element: <RecordFormPage /> },
+          { path: "users", element: <UsersGate /> },
+          { path: "*", element: <Navigate to="/" replace /> },
+        ],
+      },
     ],
   },
 ]);

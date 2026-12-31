@@ -5,3 +5,6 @@ BOOTSTRAP_ADMIN_EMAIL=admin@example.com
 # ACCESS_AUD=dev-aud-not-real
 # 本地测试：取消下一行注释后，验证码 000000 可通过全部 TOTP 校验。生产无效。
 # DEV_TOTP_BYPASS=1
+# GitHub 绑定。生产：Client ID 放 Dashboard Var，Client Secret 放 Secret。不要写进 wrangler.jsonc。
+# GITHUB_CLIENT_ID=github-client-id-not-real
+# GITHUB_CLIENT_SECRET=github-client-secret-not-real

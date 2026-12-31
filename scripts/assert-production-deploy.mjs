@@ -1,11 +1,12 @@
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
-const DASHBOARD_VARS = ["BOOTSTRAP_ADMIN_EMAIL", "TEAM_DOMAIN", "ACCESS_AUD"];
+const DASHBOARD_VARS = ["BOOTSTRAP_ADMIN_EMAIL", "TEAM_DOMAIN", "ACCESS_AUD", "GITHUB_CLIENT_ID"];
 const PLACEHOLDERS = {
   BOOTSTRAP_ADMIN_EMAIL: "admin@example.com",
   TEAM_DOMAIN: "https://example.cloudflareaccess.com",
   ACCESS_AUD: "dev-aud-not-real",
+  GITHUB_CLIENT_ID: "github-client-id-not-real",
 };
 
 function fail(message) {
@@ -47,7 +48,7 @@ function assertSourceConfig() {
   if (keys.length !== 1 || keys[0] !== "ENVIRONMENT") {
     fail("env.production.vars 只能包含 ENVIRONMENT。");
   }
-  for (const key of DASHBOARD_VARS) {
+  for (const key of [...DASHBOARD_VARS, "GITHUB_CLIENT_SECRET", "MASTER_KEY"]) {
     if (source.includes(`"${key}"`)) {
       fail(`wrangler.jsonc 不能包含 ${key}。`);
     }

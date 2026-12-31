@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { deleteCookie } from "hono/cookie";
 import { resolveIdentity } from "./access";
+import { finishGithubOauth, githubBindResultUrl, startGithubOauth } from "./github-oauth";
 import {
   createRecordLink,
   deleteRecordLink,
@@ -34,7 +35,6 @@ import {
 import {
   confirmEnroll,
   confirmResetEnroll,
-  bindVisitorGithub,
   createUser,
   disableUser,
   getUnlockExpiresAt,
@@ -45,9 +45,7 @@ import {
   noteVisitor,
   parseUnlockCookie,
   provisionVisitor,
-  provisionVisitorGithub,
   publicUser,
-  setUserGithubUsername,
   regenerateRecoveryCodes,
   remainingRecoveryCodes,
   resolveOrBootstrapUser,
@@ -55,13 +53,14 @@ import {
   startResetEnroll,
   unlock,
   updateDisplayName,
+  clearGithubProfile,
 } from "./users";
 
 type AppEnv = {
   Bindings: Env;
   Variables: {
     email: string;
-    githubUsername: string;
+    method: "email" | "github";
     user: User | null;
     unlocked: boolean;
     unlockExpiresAt: number | null;
@@ -125,7 +124,7 @@ app.use("/api/*", async (c, next) => {
   const identity = await resolveIdentity(c.req.raw, c.env, c.executionCtx as { access?: { getIdentity(): Promise<Record<string, unknown> | null> } });
   const user = await resolveOrBootstrapUser(c.env, identity);
   c.set("email", identity.email);
-  c.set("githubUsername", identity.githubUsername);
+  c.set("method", identity.method);
   c.set("user", user);
   const token = user
     ? parseUnlockCookie(c.req.header("Cookie"), user.id)
@@ -177,14 +176,13 @@ app.get("/api/me", async (c) => {
   if (!user) {
     await noteVisitor(c.env, {
       email: c.get("email"),
-      method: c.get("githubUsername") ? "github" : "email",
-      githubUsername: c.get("githubUsername"),
+      method: c.get("method"),
     });
     return c.json(
       {
         user: null,
         email: c.get("email"),
-        githubUsername: c.get("githubUsername") || null,
+        method: c.get("method"),
         unlocked: false,
         unlockExpiresAt: null,
         code: "not_provisioned",
@@ -205,9 +203,50 @@ app.get("/api/me", async (c) => {
 
 app.patch("/api/me", async (c) => {
   const user = requireActive(c);
-  const body = await c.req.json<{ displayName?: string }>();
-  const updated = await updateDisplayName(c.env, user, body.displayName ?? "");
+  const body = await c.req.json<{
+    displayName?: string;
+    githubUsername?: string;
+    preferredEmail?: string;
+    githubId?: string;
+    githubName?: string;
+  }>();
+  if (
+    body.githubUsername !== undefined ||
+    body.preferredEmail !== undefined ||
+    body.githubId !== undefined ||
+    body.githubName !== undefined
+  ) {
+    throw new ApiError(400, "validation", "请通过 GitHub 授权绑定");
+  }
+  if (body.displayName === undefined) {
+    throw new ApiError(400, "validation", "没有要保存的内容");
+  }
+  const updated = await updateDisplayName(c.env, user, body.displayName);
   return c.json({ user: publicUser(updated) });
+});
+
+app.post("/api/me/github/start", async (c) => {
+  const user = requireActive(c);
+  return c.json(await startGithubOauth(c.env, user, c.req.raw));
+});
+
+app.delete("/api/me/github", async (c) => {
+  const user = requireActive(c);
+  const updated = await clearGithubProfile(c.env, user);
+  return c.json({ user: publicUser(updated) });
+});
+
+app.get("/api/github/callback", async (c) => {
+  try {
+    const user = requireActive(c);
+    await finishGithubOauth(c.env, user, c.req.raw);
+    return Response.redirect(githubBindResultUrl(c.req.raw, true), 302);
+  } catch (error) {
+    if (error instanceof ApiError) {
+      return Response.redirect(githubBindResultUrl(c.req.raw, false, error.code), 302);
+    }
+    throw error;
+  }
 });
 
 app.post("/api/enroll/start", async (c) => {
@@ -401,12 +440,11 @@ app.get("/api/users", async (c) => {
 
 app.post("/api/users", async (c) => {
   requireAdmin(c);
-  const body = await c.req.json<{ email?: string; displayName?: string; githubUsername?: string }>();
+  const body = await c.req.json<{ email?: string; displayName?: string }>();
   const created = await createUser(c.env, {
     email: body.email ?? "",
     displayName: body.displayName ?? "",
     role: "member",
-    githubUsername: body.githubUsername,
   });
   return c.json({ user: publicUser(created) }, 201);
 });
@@ -416,31 +454,6 @@ app.post("/api/users/provision", async (c) => {
   const body = await c.req.json<{ email?: string }>();
   const created = await provisionVisitor(c.env, body.email ?? "");
   return c.json({ user: publicUser(created) }, 201);
-});
-
-app.post("/api/users/bind-github", async (c) => {
-  requireAdmin(c);
-  const body = await c.req.json<{ githubUsername?: string; userId?: string }>();
-  const updated = await bindVisitorGithub(c.env, body.githubUsername ?? "", body.userId ?? "");
-  return c.json({ user: publicUser(updated) });
-});
-
-app.post("/api/users/provision-github", async (c) => {
-  requireAdmin(c);
-  const body = await c.req.json<{ githubUsername?: string; accessEmail?: string; displayName?: string }>();
-  const created = await provisionVisitorGithub(c.env, {
-    githubUsername: body.githubUsername ?? "",
-    accessEmail: body.accessEmail ?? "",
-    displayName: body.displayName ?? "",
-  });
-  return c.json({ user: publicUser(created) }, 201);
-});
-
-app.post("/api/users/:id/github", async (c) => {
-  requireAdmin(c);
-  const body = await c.req.json<{ githubUsername?: string }>();
-  const updated = await setUserGithubUsername(c.env, c.req.param("id"), body.githubUsername ?? "");
-  return c.json({ user: publicUser(updated) });
 });
 
 app.post("/api/users/:id/disable", async (c) => {

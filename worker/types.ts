@@ -3,6 +3,7 @@ export const VISITOR_LIMIT = 50;
 export const VISITOR_TOUCH_SECONDS = 60;
 export const UNLOCK_TTL_SECONDS = 600;
 export const ENROLL_TTL_SECONDS = 600;
+export const GITHUB_OAUTH_TTL_SECONDS = 600;
 export const TOTP_FAIL_LIMIT = 5;
 export const TOTP_LOCK_SECONDS = 15 * 60;
 export const RECOVERY_CODE_COUNT = 10;
@@ -29,6 +30,9 @@ export interface User {
   id: string;
   email: string;
   githubUsername?: string;
+  githubId?: string;
+  githubName?: string;
+  preferredEmail?: string;
   displayName: string;
   role: UserRole;
   status: UserStatus;
@@ -79,7 +83,6 @@ export interface AuditEntry {
 
 export interface Visitor {
   email: string;
-  githubUsername?: string;
   firstSeenAt: string;
   lastSeenAt: string;
 }
@@ -107,7 +110,12 @@ export const keys = {
   visitorsMeta: "meta:visitors",
   user: (id: string) => `user:${id}`,
   userEmail: (email: string) => `user:email:${email}`,
-  userGithub: (username: string) => `user:github:${username}`,
+  userGithubEmail: (email: string) => `user:github-email:${email}`,
+  userGithubLogin: (username: string) => `user:github-login:${username}`,
+  userGithubId: (id: string) => `user:github-id:${id}`,
+  githubOauth: (stateHash: string) => `github-oauth:${stateHash}`,
+  githubOauthUser: (userId: string) => `github-oauth-user:${userId}`,
+  legacyUserGithub: (value: string) => `user:github:${value}`,
   totp: (userId: string) => `totp:${userId}`,
   enroll: (userId: string) => `enroll:${userId}`,
   recovery: (userId: string) => `recovery:${userId}`,

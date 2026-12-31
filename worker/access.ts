@@ -1,11 +1,10 @@
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
-import { idpType, resolveGithubUsername } from "./github";
+import { idpType } from "./github";
 import { ApiError, normalizeEmail } from "./types";
 
 export interface LoginIdentity {
   email: string;
   method: "email" | "github";
-  githubUsername: string;
 }
 
 interface AccessBinding {
@@ -45,18 +44,17 @@ function accessToken(request: Request): string {
 }
 
 function emailIdentity(email: string): LoginIdentity {
-  return { email, method: "email", githubUsername: "" };
+  return { email, method: "email" };
 }
 
-async function identityFromPayload(payload: Record<string, unknown>, fallbackEmail: string): Promise<LoginIdentity | null> {
+function identityFromPayload(payload: Record<string, unknown>, fallbackEmail: string): LoginIdentity | null {
   const emailRaw = typeof payload.email === "string" ? payload.email : "";
   const email = emailRaw ? normalizeEmail(emailRaw) : fallbackEmail;
   if (idpType(payload.idp) === "github") {
-    const githubUsername = await resolveGithubUsername(payload);
-    if (!githubUsername) {
-      throw new ApiError(403, "github_username_missing", "无法读取 GitHub 用户名");
+    if (!email) {
+      throw new ApiError(403, "github_email_missing", "无法读取 GitHub 登录邮箱");
     }
-    return { email, method: "github", githubUsername };
+    return { email, method: "github" };
   }
   return email ? emailIdentity(email) : null;
 }
@@ -103,11 +101,13 @@ async function identityFromAccessJwt(request: Request, env: Env): Promise<LoginI
     );
     const jwtEmail = typeof payload.email === "string" ? normalizeEmail(payload.email) : "";
     const remote = await fetchAccessIdentity(issuer, token);
-    if (remote) {
-      const identity = await identityFromPayload(remote, jwtEmail);
-      if (identity) return identity;
+    if (!remote) {
+      if (String(env.ENVIRONMENT) === "production") {
+        throw new ApiError(401, "unauthenticated", "无法验证身份");
+      }
+      return null;
     }
-    return jwtEmail ? emailIdentity(jwtEmail) : null;
+    return identityFromPayload(remote, jwtEmail);
   } catch (error) {
     if (error instanceof ApiError) throw error;
     return null;
@@ -115,15 +115,12 @@ async function identityFromAccessJwt(request: Request, env: Env): Promise<LoginI
 }
 
 function testIdentity(request: Request): LoginIdentity | null {
-  const githubUsername = String(request.headers.get("X-Test-Github-Username") ?? "")
-    .trim()
-    .toLowerCase();
+  const githubLogin = String(request.headers.get("X-Test-Github-Login") ?? "").trim();
   const testEmail = request.headers.get("X-Test-Email");
-  if (githubUsername) {
+  if (githubLogin) {
     return {
       email: testEmail ? normalizeEmail(testEmail) : "",
       method: "github",
-      githubUsername,
     };
   }
   if (testEmail) return emailIdentity(normalizeEmail(testEmail));
@@ -138,14 +135,19 @@ export async function resolveIdentity(
   const environment = String(env.ENVIRONMENT);
   if (environment === "test") {
     const identity = testIdentity(request);
-    if (identity) return identity;
+    if (identity) {
+      if (identity.method === "github" && !identity.email) {
+        throw new ApiError(403, "github_email_missing", "无法读取 GitHub 登录邮箱");
+      }
+      return identity;
+    }
   }
 
   const access = ctx.access;
   if (access) {
     const identity = await access.getIdentity();
     if (identity && idpType(identity.idp)) {
-      const resolved = await identityFromPayload(identity, "");
+      const resolved = identityFromPayload(identity, "");
       if (resolved) return resolved;
     }
   }
@@ -155,8 +157,13 @@ export async function resolveIdentity(
 
   if (access) {
     const identity = await access.getIdentity();
-    const email = typeof identity?.email === "string" ? normalizeEmail(identity.email) : "";
-    if (email) return emailIdentity(email);
+    if (identity && idpType(identity.idp) === "github") {
+      throw new ApiError(401, "unauthenticated", "无法验证身份");
+    }
+    if (identity) {
+      const resolved = identityFromPayload(identity, "");
+      if (resolved) return resolved;
+    }
   }
 
   if (environment !== "production") {

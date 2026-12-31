@@ -1,6 +1,6 @@
 import type { LoginIdentity } from "./access";
 import { decryptJson, encryptJson, importMasterKey, randomBytes, timingSafeEqual } from "./crypto";
-import { normalizeGithubUsername } from "./github";
+import { isGithubLogin } from "./github";
 import { consumeRecoveryCode, countRecoveryRemaining, grantAdminRecoveryCode, issueRecoveryCodes } from "./recovery";
 import { isDevTotpBypass, newTotpSecret, otpauthUrl, verifyTotpOrBypass } from "./totp";
 import {
@@ -46,8 +46,50 @@ export async function getUsersMeta(env: Env): Promise<UsersMeta> {
   return (await getJson<UsersMeta>(env.FIDELIUS, keys.usersMeta)) ?? { ids: [], count: 0 };
 }
 
+type StoredUser = User & { githubEmail?: string };
+
+function currentGithubUsername(user: User): string {
+  return (user.githubUsername ?? "").trim().toLowerCase();
+}
+
+function currentPreferredEmail(user: User): string {
+  return normalizeEmail(user.preferredEmail);
+}
+
+function currentGithubId(user: User): string {
+  return String(user.githubId ?? "").trim();
+}
+
+function currentGithubName(user: User): string {
+  return String(user.githubName ?? "").trim();
+}
+
+async function dropLegacyGithubFields(env: Env, stored: StoredUser): Promise<User> {
+  const username = currentGithubUsername(stored);
+  const legacyEmail = normalizeEmail(stored.githubEmail);
+  let dirty = stored.githubEmail !== undefined;
+  if (legacyEmail) {
+    await env.FIDELIUS.delete(keys.legacyUserGithub(legacyEmail));
+  }
+  if (username) {
+    await env.FIDELIUS.delete(keys.legacyUserGithub(username));
+    const loginIndex = await getJson<{ userId: string }>(env.FIDELIUS, keys.userGithubLogin(username));
+    if (!loginIndex) {
+      await putJson(env.FIDELIUS, keys.userGithubLogin(username), { userId: stored.id });
+    }
+  }
+  if (dirty) {
+    delete stored.githubEmail;
+    stored.updatedAt = nowIso();
+    await putJson(env.FIDELIUS, keys.user(stored.id), stored);
+  }
+  return stored;
+}
+
 export async function getUser(env: Env, id: string): Promise<User | null> {
-  return getJson<User>(env.FIDELIUS, keys.user(id));
+  const stored = await getJson<StoredUser>(env.FIDELIUS, keys.user(id));
+  if (!stored) return null;
+  return dropLegacyGithubFields(env, stored);
 }
 
 export async function getUserByEmail(env: Env, email: string): Promise<User | null> {
@@ -59,19 +101,37 @@ export async function getUserByEmail(env: Env, email: string): Promise<User | nu
   return getUser(env, lookup.userId);
 }
 
-export async function getUserByGithubUsername(env: Env, username: string): Promise<User | null> {
-  const normalized = username.trim().toLowerCase();
-  if (!normalized) return null;
-  const lookup = await getJson<{ userId: string }>(env.FIDELIUS, keys.userGithub(normalized));
+export async function getUserByPreferredEmail(env: Env, email: string): Promise<User | null> {
+  const normalized = normalizeEmail(email);
+  if (!normalized.includes("@")) return null;
+  const lookup = await getJson<{ userId: string }>(env.FIDELIUS, keys.userGithubEmail(normalized));
   if (!lookup) return null;
   const user = await getUser(env, lookup.userId);
   if (!user) return null;
-  if ((user.githubUsername ?? "").trim().toLowerCase() !== normalized) return null;
+  if (currentPreferredEmail(user) !== normalized) return null;
   return user;
 }
 
-function currentGithubUsername(user: User): string {
-  return (user.githubUsername ?? "").trim().toLowerCase();
+async function getUserByGithubLogin(env: Env, username: string): Promise<User | null> {
+  const normalized = username.trim().toLowerCase();
+  if (!normalized) return null;
+  const lookup = await getJson<{ userId: string }>(env.FIDELIUS, keys.userGithubLogin(normalized));
+  if (lookup) {
+    const user = await getUser(env, lookup.userId);
+    if (user && currentGithubUsername(user) === normalized) return user;
+  }
+  return (await listUsers(env)).find((user) => currentGithubUsername(user) === normalized) ?? null;
+}
+
+async function getUserByGithubId(env: Env, githubId: string): Promise<User | null> {
+  const normalized = githubId.trim();
+  if (!normalized) return null;
+  const lookup = await getJson<{ userId: string }>(env.FIDELIUS, keys.userGithubId(normalized));
+  if (lookup) {
+    const user = await getUser(env, lookup.userId);
+    if (user && currentGithubId(user) === normalized) return user;
+  }
+  return (await listUsers(env)).find((user) => currentGithubId(user) === normalized) ?? null;
 }
 
 async function saveUser(env: Env, user: User): Promise<void> {
@@ -80,7 +140,7 @@ async function saveUser(env: Env, user: User): Promise<void> {
 
 export async function resolveOrBootstrapUser(env: Env, identity: LoginIdentity): Promise<User | null> {
   if (identity.method === "github") {
-    return getUserByGithubUsername(env, identity.githubUsername);
+    return getUserByPreferredEmail(env, identity.email);
   }
 
   const email = identity.email;
@@ -103,37 +163,40 @@ async function getVisitorsMeta(env: Env): Promise<VisitorsMeta> {
   return (await getJson<VisitorsMeta>(env.FIDELIUS, keys.visitorsMeta)) ?? { items: [] };
 }
 
-export async function listVisitors(env: Env): Promise<Visitor[]> {
-  const meta = await getVisitorsMeta(env);
-  return [...meta.items].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+function emailVisitors(items: Array<Visitor & { githubUsername?: string }>): Visitor[] {
+  return items
+    .filter((item) => !item.githubUsername && item.email)
+    .map((item) => ({
+      email: item.email,
+      firstSeenAt: item.firstSeenAt,
+      lastSeenAt: item.lastSeenAt,
+    }));
 }
 
-function sameVisitor(item: Visitor, identity: { email?: string; githubUsername?: string }): boolean {
-  if (identity.githubUsername) return (item.githubUsername ?? "") === identity.githubUsername;
-  return !item.githubUsername && item.email === identity.email;
+export async function listVisitors(env: Env): Promise<Visitor[]> {
+  const meta = await getVisitorsMeta(env);
+  const items = emailVisitors(meta.items as Array<Visitor & { githubUsername?: string }>);
+  if (items.length !== meta.items.length) {
+    await putJson(env.FIDELIUS, keys.visitorsMeta, { items });
+  }
+  return [...items].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
 }
 
 export async function noteVisitor(env: Env, identity: LoginIdentity): Promise<void> {
-  const githubUsername = identity.method === "github" ? identity.githubUsername : "";
+  if (identity.method === "github") return;
   const email = normalizeEmail(identity.email);
-  if (identity.method === "github") {
-    if (!githubUsername) return;
-  } else if (!email.includes("@")) {
-    return;
-  }
+  if (!email.includes("@")) return;
 
   const meta = await getVisitorsMeta(env);
+  meta.items = emailVisitors(meta.items as Array<Visitor & { githubUsername?: string }>);
   const timestamp = nowIso();
-  const existing = meta.items.find((item) =>
-    sameVisitor(item, githubUsername ? { githubUsername } : { email }),
-  );
+  const existing = meta.items.find((item) => item.email === email);
   if (existing) {
     const elapsed = Date.now() - Date.parse(existing.lastSeenAt);
     if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < VISITOR_TOUCH_SECONDS * 1000) {
       return;
     }
     existing.lastSeenAt = timestamp;
-    if (email) existing.email = email;
   } else {
     while (meta.items.length >= VISITOR_LIMIT) {
       let oldestIndex = 0;
@@ -146,7 +209,6 @@ export async function noteVisitor(env: Env, identity: LoginIdentity): Promise<vo
     }
     meta.items.push({
       email,
-      ...(githubUsername ? { githubUsername } : {}),
       firstSeenAt: timestamp,
       lastSeenAt: timestamp,
     });
@@ -157,95 +219,123 @@ export async function noteVisitor(env: Env, identity: LoginIdentity): Promise<vo
 export async function removeVisitor(env: Env, email: string): Promise<void> {
   const normalized = normalizeEmail(email);
   const meta = await getVisitorsMeta(env);
-  const next = meta.items.filter((item) => item.githubUsername || item.email !== normalized);
-  if (next.length === meta.items.length) return;
-  await putJson(env.FIDELIUS, keys.visitorsMeta, { items: next });
-}
-
-export async function removeGithubVisitor(env: Env, username: string): Promise<void> {
-  const normalized = username.trim().toLowerCase();
-  if (!normalized) return;
-  const meta = await getVisitorsMeta(env);
-  const next = meta.items.filter((item) => item.githubUsername !== normalized);
-  if (next.length === meta.items.length) return;
+  const items = emailVisitors(meta.items as Array<Visitor & { githubUsername?: string }>);
+  const next = items.filter((item) => item.email !== normalized);
+  if (next.length === items.length && items.length === meta.items.length) return;
   await putJson(env.FIDELIUS, keys.visitorsMeta, { items: next });
 }
 
 export async function listUsers(env: Env): Promise<User[]> {
   const meta = await getUsersMeta(env);
   if (meta.ids.length === 0) return [];
-  const values = await Promise.all(meta.ids.map((id) => env.FIDELIUS.get(keys.user(id))));
   const users: User[] = [];
-  for (const value of values) {
-    if (value) users.push(JSON.parse(value) as User);
+  for (const id of meta.ids) {
+    const user = await getUser(env, id);
+    if (user) users.push(user);
   }
   return users.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 async function assertGithubUsernameAvailable(env: Env, githubUsername: string, ownerId?: string): Promise<void> {
   if (!githubUsername) return;
-  const occupant = await getUserByGithubUsername(env, githubUsername);
+  const occupant = await getUserByGithubLogin(env, githubUsername);
   if (occupant && occupant.id !== ownerId) {
     throw new ApiError(400, "validation", "该 GitHub 用户名已被占用");
   }
+}
+
+async function assertPreferredEmailAvailable(env: Env, preferredEmail: string, ownerId?: string): Promise<void> {
+  if (!preferredEmail) return;
+  const occupant = await getUserByPreferredEmail(env, preferredEmail);
+  if (occupant && occupant.id !== ownerId) {
+    throw new ApiError(400, "validation", "该首选邮箱已被占用");
+  }
   const recorded = (await listUsers(env)).find(
-    (user) => currentGithubUsername(user) === githubUsername && user.id !== ownerId,
+    (user) => currentPreferredEmail(user) === preferredEmail && user.id !== ownerId,
   );
   if (recorded) {
-    throw new ApiError(400, "validation", "该 GitHub 用户名已被占用");
+    throw new ApiError(400, "validation", "该首选邮箱已被占用");
   }
 }
 
-async function dropLegacyGithubEmail(env: Env, user: User): Promise<boolean> {
-  const legacy = user as User & { githubEmail?: string };
-  const previousEmail = normalizeEmail(legacy.githubEmail);
-  if (!previousEmail && legacy.githubEmail === undefined) return false;
-  if (previousEmail) await env.FIDELIUS.delete(keys.userGithub(previousEmail));
-  delete legacy.githubEmail;
-  return true;
+async function assertGithubIdAvailable(env: Env, githubId: string, ownerId?: string): Promise<void> {
+  if (!githubId) return;
+  const occupant = await getUserByGithubId(env, githubId);
+  if (occupant && occupant.id !== ownerId) {
+    throw new ApiError(400, "validation", "该 GitHub 账号已被占用");
+  }
 }
 
-async function writeGithubUsername(env: Env, user: User, githubUsername: string): Promise<User> {
-  const droppedLegacy = await dropLegacyGithubEmail(env, user);
-  const previous = currentGithubUsername(user);
-  if (githubUsername === previous) {
-    if (droppedLegacy) {
-      user.updatedAt = nowIso();
-      await saveUser(env, user);
-    }
-    if (githubUsername) await removeGithubVisitor(env, githubUsername);
+async function writeGithubProfile(
+  env: Env,
+  user: User,
+  next: { githubUsername: string; githubId: string; githubName: string; preferredEmail: string },
+): Promise<User> {
+  const previousUsername = currentGithubUsername(user);
+  const previousEmail = currentPreferredEmail(user);
+  const previousId = currentGithubId(user);
+  const previousName = currentGithubName(user);
+  if (
+    next.githubUsername === previousUsername &&
+    next.preferredEmail === previousEmail &&
+    next.githubId === previousId &&
+    next.githubName === previousName
+  ) {
     return user;
   }
 
-  if (githubUsername) {
-    await assertGithubUsernameAvailable(env, githubUsername, user.id);
-    await putJson(env.FIDELIUS, keys.userGithub(githubUsername), { userId: user.id });
-    user.githubUsername = githubUsername;
+  if (next.githubUsername) await assertGithubUsernameAvailable(env, next.githubUsername, user.id);
+  if (next.preferredEmail) await assertPreferredEmailAvailable(env, next.preferredEmail, user.id);
+  if (next.githubId) await assertGithubIdAvailable(env, next.githubId, user.id);
+
+  if (next.githubUsername) {
+    await putJson(env.FIDELIUS, keys.userGithubLogin(next.githubUsername), { userId: user.id });
+    user.githubUsername = next.githubUsername;
   } else {
     delete user.githubUsername;
   }
+  if (next.preferredEmail) {
+    await putJson(env.FIDELIUS, keys.userGithubEmail(next.preferredEmail), { userId: user.id });
+    user.preferredEmail = next.preferredEmail;
+  } else {
+    delete user.preferredEmail;
+  }
+  if (next.githubId) {
+    await putJson(env.FIDELIUS, keys.userGithubId(next.githubId), { userId: user.id });
+    user.githubId = next.githubId;
+  } else {
+    delete user.githubId;
+  }
+  if (next.githubName) user.githubName = next.githubName;
+  else delete user.githubName;
+
   user.updatedAt = nowIso();
   await saveUser(env, user);
-  if (previous && previous !== githubUsername) {
-    await env.FIDELIUS.delete(keys.userGithub(previous));
+  if (previousUsername && previousUsername !== next.githubUsername) {
+    await env.FIDELIUS.delete(keys.userGithubLogin(previousUsername));
+    await env.FIDELIUS.delete(keys.legacyUserGithub(previousUsername));
   }
-  if (githubUsername) await removeGithubVisitor(env, githubUsername);
+  if (previousEmail && previousEmail !== next.preferredEmail) {
+    await env.FIDELIUS.delete(keys.userGithubEmail(previousEmail));
+    await env.FIDELIUS.delete(keys.legacyUserGithub(previousEmail));
+  }
+  if (previousId && previousId !== next.githubId) {
+    await env.FIDELIUS.delete(keys.userGithubId(previousId));
+  }
   return user;
 }
 
 export async function createUser(
   env: Env,
-  input: { email: string; displayName: string; role: User["role"]; githubUsername?: string },
+  input: { email: string; displayName: string; role: User["role"] },
 ): Promise<User> {
   const email = normalizeEmail(input.email);
   if (!email.includes("@")) throw new ApiError(400, "validation", "邮箱无效");
   if (!input.displayName.trim()) throw new ApiError(400, "validation", "显示名不能为空");
-  const githubUsername = normalizeGithubUsername(input.githubUsername);
   if (await getUserByEmail(env, email)) {
     await removeVisitor(env, email);
     throw new ApiError(409, "validation", "该邮箱已添加");
   }
-  await assertGithubUsernameAvailable(env, githubUsername);
 
   const meta = await getUsersMeta(env);
   const occupied = (await listUsers(env)).filter((u) => u.status !== "disabled").length;
@@ -263,18 +353,13 @@ export async function createUser(
     createdAt: timestamp,
     updatedAt: timestamp,
   };
-  if (githubUsername) user.githubUsername = githubUsername;
 
   meta.ids.push(user.id);
   meta.count = meta.ids.length;
   await saveUser(env, user);
   await putJson(env.FIDELIUS, keys.userEmail(email), { userId: user.id });
-  if (githubUsername) {
-    await putJson(env.FIDELIUS, keys.userGithub(githubUsername), { userId: user.id });
-  }
   await putJson(env.FIDELIUS, keys.usersMeta, meta);
   await removeVisitor(env, email);
-  if (githubUsername) await removeGithubVisitor(env, githubUsername);
   return user;
 }
 
@@ -282,22 +367,7 @@ async function requireEmailVisitor(env: Env, email: string): Promise<string> {
   const normalized = normalizeEmail(email);
   if (!normalized.includes("@")) throw new ApiError(400, "validation", "邮箱无效");
   const visitors = await listVisitors(env);
-  const visitor = visitors.find((item) => item.email === normalized && !item.githubUsername);
-  if (!visitor) {
-    const githubVisitor = visitors.find((item) => item.email === normalized && item.githubUsername);
-    if (githubVisitor) {
-      throw new ApiError(400, "validation", "GitHub 登录请绑定用户名，或用 Access 邮箱开通");
-    }
-    throw new ApiError(404, "not_found", "没有该访问记录");
-  }
-  return normalized;
-}
-
-async function requireGithubVisitor(env: Env, username: string): Promise<string> {
-  const normalized = normalizeGithubUsername(username);
-  if (!normalized) throw new ApiError(400, "validation", "GitHub 用户名无效");
-  const visitors = await listVisitors(env);
-  if (!visitors.some((item) => item.githubUsername === normalized)) {
+  if (!visitors.some((item) => item.email === normalized)) {
     throw new ApiError(404, "not_found", "没有该访问记录");
   }
   return normalized;
@@ -312,33 +382,31 @@ export async function provisionVisitor(env: Env, email: string): Promise<User> {
   });
 }
 
-export async function setUserGithubUsername(env: Env, id: string, githubUsername: string): Promise<User> {
-  const user = await getUser(env, id);
-  if (!user) throw new ApiError(404, "not_found", "用户不存在");
-  if (user.status === "disabled") throw new ApiError(403, "disabled", "账号已停用");
-  return writeGithubUsername(env, user, normalizeGithubUsername(githubUsername));
-}
-
-export async function bindVisitorGithub(env: Env, githubUsername: string, userId: string): Promise<User> {
-  const normalized = await requireGithubVisitor(env, githubUsername);
-  if (!userId.trim()) throw new ApiError(400, "validation", "请选择成员");
-  const user = await setUserGithubUsername(env, userId, normalized);
-  await removeGithubVisitor(env, normalized);
-  return user;
-}
-
-export async function provisionVisitorGithub(
+export async function bindVerifiedGithub(
   env: Env,
-  input: { githubUsername: string; accessEmail: string; displayName: string },
+  user: User,
+  input: { login: string; id: string; name: string; preferredEmail: string },
 ): Promise<User> {
-  const githubUsername = await requireGithubVisitor(env, input.githubUsername);
-  const accessEmail = normalizeEmail(input.accessEmail);
-  if (!accessEmail.includes("@")) throw new ApiError(400, "validation", "邮箱无效");
-  return createUser(env, {
-    email: accessEmail,
-    displayName: input.displayName,
-    role: "member",
-    githubUsername,
+  if (user.status === "disabled") throw new ApiError(403, "disabled", "账号已停用");
+  if (user.status !== "active") throw new ApiError(403, "pending_enroll", "请先绑定验证器");
+  const githubUsername = input.login.trim().toLowerCase();
+  const githubId = input.id.trim();
+  const githubName = input.name.trim();
+  const preferredEmail = normalizeEmail(input.preferredEmail);
+  if (!isGithubLogin(githubUsername)) throw new ApiError(400, "validation", "GitHub 用户名无效");
+  if (!/^\d+$/.test(githubId)) throw new ApiError(400, "validation", "GitHub 用户 ID 无效");
+  if (!preferredEmail.includes("@")) throw new ApiError(400, "github_email_missing", "无法读取 GitHub 登录邮箱");
+  return writeGithubProfile(env, user, { githubUsername, githubId, githubName, preferredEmail });
+}
+
+export async function clearGithubProfile(env: Env, user: User): Promise<User> {
+  if (user.status === "disabled") throw new ApiError(403, "disabled", "账号已停用");
+  if (user.status !== "active") throw new ApiError(403, "pending_enroll", "请先绑定验证器");
+  return writeGithubProfile(env, user, {
+    githubUsername: "",
+    githubId: "",
+    githubName: "",
+    preferredEmail: "",
   });
 }
 
@@ -625,6 +693,9 @@ export function publicUser(user: User) {
     id: user.id,
     email: user.email,
     githubUsername: user.githubUsername ?? null,
+    githubId: user.githubId ?? null,
+    githubName: user.githubName ?? null,
+    preferredEmail: user.preferredEmail ?? null,
     displayName: user.displayName,
     role: user.role,
     status: user.status,

@@ -1,6 +1,7 @@
 import { Mobile } from "reicon-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { GITHUB_BIND_STORAGE_KEY } from "../pages/GithubBind";
 import { errorMessage, useSession } from "../session";
 import { totpQr } from "../totp-qr";
 import { useToast } from "../ui";
@@ -17,6 +18,7 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
   const toast = useToast();
   const [name, setName] = useState(user?.displayName ?? "");
   const [step, setStep] = useState<Step>("profile");
+  const [githubBusy, setGithubBusy] = useState(false);
   const [mode, setMode] = useState<"totp" | "recovery">("totp");
   const [code, setCode] = useState("");
   const [recoveryCode, setRecoveryCode] = useState("");
@@ -33,6 +35,7 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
       void refresh();
       setName(user?.displayName ?? "");
       setStep("profile");
+      setGithubBusy(false);
       setMode("totp");
       setCode("");
       setRecoveryCode("");
@@ -46,6 +49,15 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
     }
   }, [open, refresh, user?.displayName]);
 
+  useEffect(() => {
+    if (!open) return;
+    function onStorage(event: StorageEvent) {
+      if (event.key === GITHUB_BIND_STORAGE_KEY) void refresh();
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [open, refresh]);
+
   async function saveName(event: FormEvent) {
     event.preventDefault();
     const trimmed = name.trim();
@@ -53,7 +65,7 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
     setBusy(true);
     setErr("");
     try {
-      await api.updateMe(trimmed);
+      await api.updateMe({ displayName: trimmed });
       await refresh();
       toast("已保存");
       onClose();
@@ -61,6 +73,36 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
       setErr(errorMessage(error));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function startGithubBind() {
+    if (githubBusy) return;
+    setGithubBusy(true);
+    setErr("");
+    try {
+      const started = await api.startGithubBind();
+      const popup = window.open(started.url, "fidelius-github", "popup=yes,width=600,height=720");
+      if (!popup) window.location.assign(started.url);
+    } catch (error) {
+      setErr(errorMessage(error));
+    } finally {
+      setGithubBusy(false);
+    }
+  }
+
+  async function clearGithubBind() {
+    if (githubBusy) return;
+    setGithubBusy(true);
+    setErr("");
+    try {
+      await api.clearGithubBind();
+      await refresh();
+      toast("已清空 GitHub");
+    } catch (error) {
+      setErr(errorMessage(error));
+    } finally {
+      setGithubBusy(false);
     }
   }
 
@@ -214,16 +256,36 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
               <p className="mt-1 font-mono text-sm">{user.email}</p>
               <p className="mt-1 text-[12px] text-tertiary">由 Access 绑定，无法在此修改</p>
 
-              {user.githubUsername ? (
-                <>
-                  <p className="mt-5 text-[12px] text-muted">GitHub 用户名</p>
-                  <p className="mt-1 flex items-center gap-2 font-mono text-sm">
-                    <GithubAvatar username={user.githubUsername} size={20} className="h-5 w-5" />
-                    {user.githubUsername}
-                  </p>
-                  <p className="mt-1 text-[12px] text-tertiary">由管理员绑定，无法在此修改</p>
-                </>
-              ) : null}
+              <p className="mt-5 text-[12px] text-muted">GitHub</p>
+              {user.githubUsername || user.preferredEmail ? (
+                <div className="mt-2">
+                  <div className="flex items-center gap-2">
+                    {user.githubUsername ? (
+                      <GithubAvatar username={user.githubUsername} size={20} className="h-5 w-5" />
+                    ) : null}
+                    <p className="text-sm">{user.githubUsername ?? "未绑定用户名"}</p>
+                  </div>
+                  {user.githubName ? <p className="mt-1 text-sm text-muted">{user.githubName}</p> : null}
+                  {user.githubId ? <p className="mt-1 font-mono text-sm text-tertiary">ID {user.githubId}</p> : null}
+                  {user.preferredEmail ? (
+                    <p className="mt-1 font-mono text-sm">{user.preferredEmail}</p>
+                  ) : (
+                    <p className="mt-1 text-[12px] text-tertiary">尚未写入首选邮箱，GitHub 登录还不能进入此账号。</p>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-1 text-sm text-tertiary">尚未绑定。点击后将打开 GitHub 授权。</p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-3">
+                <Button type="button" tone="secondary" busy={githubBusy} onClick={() => void startGithubBind()}>
+                  {user.preferredEmail ? "更换 GitHub" : "绑定 GitHub"}
+                </Button>
+                {user.githubUsername || user.preferredEmail ? (
+                  <Button type="button" tone="tertiary" busy={githubBusy} onClick={() => void clearGithubBind()}>
+                    清空 GitHub
+                  </Button>
+                ) : null}
+              </div>
 
               <p className="mt-5 text-[12px] text-muted">角色</p>
               <p className="mt-1 text-sm">{user.role === "admin" ? "管理员" : "成员"}</p>
@@ -276,7 +338,11 @@ export function ProfilePanel({ open, onClose }: { open: boolean; onClose: () => 
                 <Button type="button" tone="tertiary" onClick={onClose}>
                   取消
                 </Button>
-                <Button type="submit" busy={busy} disabled={!name.trim() || name.trim() === user.displayName}>
+                <Button
+                  type="submit"
+                  busy={busy}
+                  disabled={!name.trim() || name.trim() === user.displayName}
+                >
                   保存
                 </Button>
               </div>

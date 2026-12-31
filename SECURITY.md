@@ -22,9 +22,11 @@
 
 ## Access
 
-生产环境必须启用 Cloudflare Access。Worker 优先使用 `ctx.access.getIdentity()` 读取身份。启用 Static Assets 时，内部 router **不会**把 `ctx.access` 传给用户 Worker；此时必须校验 Access JWT：优先读请求头 `Cf-Access-Jwt-Assertion`，请求头缺失时再读 Cookie `CF_Authorization`。用 JWT 的 `iss`（须为 `https://<team>.cloudflareaccess.com`）拉 JWKS，校验签名。JWT 通过校验后，用同一枚令牌请求 `https://<team>.cloudflareaccess.com/cdn-cgi/access/get-identity`，读取 `email`、`idp`、`name` 与 GitHub 账号 `id`。JWT 里没有 `email` 时，采用 get-identity 的 `email`。不要信任未校验的 Cookie、请求头或 `cf-access-authenticated-user-email`。
+生产环境必须启用 Cloudflare Access。Worker 优先使用 `ctx.access.getIdentity()` 读取身份。启用 Static Assets 时，内部 router **不会**把 `ctx.access` 传给用户 Worker；此时必须校验 Access JWT：优先读请求头 `Cf-Access-Jwt-Assertion`，请求头缺失时再读 Cookie `CF_Authorization`。用 JWT 的 `iss`（须为 `https://<team>.cloudflareaccess.com`）拉 JWKS，校验签名。JWT 通过校验后，用同一枚令牌请求 `https://<team>.cloudflareaccess.com/cdn-cgi/access/get-identity`，读取 `email` 与 `idp`。JWT 里没有 `email` 时，采用 get-identity 的 `email`。不要信任未校验的 Cookie、请求头或 `cf-access-authenticated-user-email`。生产环境在 JWT 校验通过后必须拿到 get-identity；拿不到就不能区分登录方式，拒绝认人，不得把 JWT 邮箱直接当成邮箱登录。
 
-GitHub 登录以 get-identity 的 `idp.type === "github"` 判定。用户名优先从身份字段与 `name`（常见形态为 `用户名 (显示名)`）解析；解析不到且存在数字账号 `id` 时，向 `https://api.github.com/user/{id}` 读取当前 `login`。读不到用户名则拒绝按 GitHub 认人。GitHub 登录只按用户名匹配，不按 Access 返回的邮箱匹配。
+GitHub 登录以 get-identity 的 `idp.type === "github"` 判定。GitHub 登录只取邮箱，不解析用户名。登录过程不请求 GitHub API。读不到邮箱则拒绝认人。GitHub 登录只按成员授权绑定的首选邮箱匹配，不按 Access 邮箱、也不按 GitHub 用户名或用户 ID 匹配。
+
+绑定 GitHub 时，已登录成员由 Worker 直接走 GitHub OAuth，不经过 Access 的 IdP 测试页或回调。`GITHUB_CLIENT_ID` 是普通 var，`GITHUB_CLIENT_SECRET` 是 Secret，都不要写进 `wrangler.jsonc`。授权请求带明确的 Fidelius `redirect_uri`、`state` 与 PKCE。`state` 与当前成员绑定，一次性使用。回调仍走 Access，不加入 Bypass。换到的 token 只用于读取 `/user` 与 `/user/emails`，随后丢弃。只接受已验证的主邮箱。结构化日志不记录授权码、token、回调完整网址或 client secret。
 
 `TEAM_DOMAIN` 与 `ACCESS_AUD` 为可选普通 var。未配置时仍按 JWT 自身的 `iss` 校验；若配置了则必须与令牌一致。不要把它们做成 Secret。
 
@@ -32,11 +34,11 @@ GitHub 登录以 get-identity 的 `idp.type === "github"` 判定。用户名优�
 
 前端 `/api/*` 请求带 `X-Requested-With: XMLHttpRequest`，让 Access 在会话过期时对 AJAX 返回 401，而不是把 `fetch` 重定向到登录页。已进入应用后的 401 无业务码或 `unauthenticated` 会换成门禁页并整页刷新；`unlock_required` 仍走开锁，不重新登录。
 
-邮箱登录只匹配 `user:email:{email}`。GitHub 登录只匹配 `user:github:{username}`。GitHub 索引未命中、指向的用户不存在、或该用户的 `githubUsername` 与本次用户名不一致时，视为未开通。GitHub 用户名在成员间唯一。添加成员、绑定、改绑都要检查该索引。
+邮箱登录只匹配 `user:email:{email}`。GitHub 登录只匹配 `user:github-email:{email}`。首选邮箱索引未命中、指向的用户不存在、或该用户的 `preferredEmail` 与本次登录邮箱不一致时，视为未开通。GitHub 用户名写入 `user:github-login:{username}`，GitHub 用户 ID 写入 `user:github-id:{id}`，只做唯一约束，不参与登录。旧键 `user:github:{...}` 与用户记录上残留的 `githubEmail` 不得单独让 GitHub 登录成功。首选邮箱、GitHub 用户名与用户 ID 在成员间唯一。授权写入时检查对应索引。`PATCH /api/me` 不能改这些字段。
 
-未登记身份返回 `{ code: "not_provisioned" }`。`GET /api/me` 把邮箱访客或 GitHub 用户名访客写入访客列表，供管理员在团队页开通或绑定。访客不是用户：不占 20 人名额、不能开锁、不能读记录。访客列表仅管理员可见。
+未登记的邮箱登录返回 `{ code: "not_provisioned" }`。`GET /api/me` 只把邮箱访客写入访客列表，供管理员在团队页开通。未匹配的 GitHub 登录同样返回该码，但不写入访客。访客不是用户：不占 20 人名额、不能开锁、不能读记录。访客列表仅管理员可见。读取访客列表时丢掉旧的 GitHub 访客项。
 
-已绑定 GitHub 用户名时，浏览器用 `https://github.com/<username>.png?size=` 加载公开头像。`size` 取显示边长的 3 倍，最少 64、最多 460，让高分屏按实际像素取样。请求带 `referrerPolicy=no-referrer`。头像不经过 Worker，不写入 KV，也不把 Access 会话带到 GitHub。
+已填写 GitHub 用户名时，浏览器用 `https://github.com/<username>.png?size=` 加载公开头像。`size` 取显示边长的 3 倍，最少 64、最多 460，让高分屏按实际像素取样。请求带 `referrerPolicy=no-referrer`。头像不经过 Worker，不写入 KV，也不把 Access 会话带到 GitHub。
 
 ## 信封加密
 

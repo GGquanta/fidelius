@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "fidelius",
   "main": "./worker/index.ts",
-  "compatibility_date": "2026-08-27",
+  "compatibility_date": "2026-09-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true
@@ -39,7 +39,7 @@
       "workers_dev": false,
       "preview_urls": false,
       // vars 不可继承：这里只能写 ENVIRONMENT。Dashboard 里的
-      // BOOTSTRAP_ADMIN_EMAIL / TEAM_DOMAIN / ACCESS_AUD 不要写进本文件，靠顶层 keep_vars 保留。
+      // BOOTSTRAP_ADMIN_EMAIL / TEAM_DOMAIN / ACCESS_AUD / GITHUB_CLIENT_ID 不要写进本文件，靠顶层 keep_vars 保留。
       "vars": {
         "ENVIRONMENT": "production"
       },

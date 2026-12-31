@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, type User, type Visitor } from "../api";
 import { Button } from "../components/Button";
 import { GithubAvatar } from "../components/GithubAvatar";
+import { githubProfileUrl } from "../githubAvatar";
 import { Modal } from "../components/Modal";
 import { OtpBoxes } from "../components/OtpBoxes";
 import { LoadingRegion, Skeleton } from "../components/Skeleton";
@@ -213,6 +214,8 @@ export function UsersPage() {
               {(users ?? []).map((item) => {
                 const canIssue = item.status === "active" && item.id !== user?.id;
                 const canDisable = item.status !== "disabled" && item.role !== "admin";
+                const githubHref = githubProfileUrl(item.githubUsername);
+                const githubLabel = item.githubName?.trim() || item.githubUsername || "";
                 return (
                   <li
                     key={item.id}
@@ -271,18 +274,19 @@ export function UsersPage() {
                       }`}
                     >
                       <span className="min-w-0 break-all">{item.email}</span>
-                      {item.githubUsername ? (
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                          ·
-                          <GithubAvatar username={item.githubUsername} size={16} className="h-4 w-4" />
-                          GitHub {item.githubUsername}
-                        </span>
-                      ) : null}
-                      {item.githubName ? (
-                        <span className="min-w-0 break-all">· {item.githubName}</span>
-                      ) : null}
-                      {item.preferredEmail ? (
-                        <span className="min-w-0 break-all">· {item.preferredEmail}</span>
+                      {githubHref && githubLabel ? (
+                        <>
+                          <span aria-hidden>·</span>
+                          <a
+                            href={githubHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="fx-hover inline-flex min-w-0 items-center gap-1 whitespace-nowrap font-sans text-tertiary hover:text-ink"
+                          >
+                            <GithubAvatar username={item.githubUsername ?? ""} size={16} className="h-4 w-4" />
+                            {githubLabel}
+                          </a>
+                        </>
                       ) : null}
                       <span className="whitespace-nowrap">· {formatTime(item.createdAt)}</span>
                     </p>

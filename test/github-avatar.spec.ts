@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { githubAvatarPixelSize, githubAvatarSrcSet, githubAvatarUrl } from "../src/githubAvatar";
+import { githubAvatarPixelSize, githubAvatarSrcSet, githubAvatarUrl, githubProfileUrl } from "../src/githubAvatar";
 
 describe("GitHub avatar URL", () => {
   it("requests three times the display size so retina screens stay sharp", () => {
@@ -16,5 +16,11 @@ describe("GitHub avatar URL", () => {
     expect(githubAvatarUrl("https://github.com/octocat", 36)).toBe("");
     expect(githubAvatarUrl("", 36)).toBe("");
     expect(githubAvatarSrcSet("https://github.com/octocat", 36)).toBe("");
+  });
+
+  it("builds the public profile URL from a GitHub login", () => {
+    expect(githubProfileUrl("Octocat")).toBe("https://github.com/octocat");
+    expect(githubProfileUrl("https://github.com/octocat")).toBe("");
+    expect(githubProfileUrl("")).toBe("");
   });
 });

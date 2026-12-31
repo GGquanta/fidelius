@@ -9,6 +9,14 @@ export function githubAvatarPixelSize(displaySize: number, pixelRatio = DEFAULT_
   return Math.min(MAX_PIXELS, Math.max(MIN_PIXELS, Math.round(display * ratio)));
 }
 
+export function githubProfileUrl(username: string | null | undefined): string {
+  const login = String(username ?? "")
+    .trim()
+    .toLowerCase();
+  if (!GITHUB_LOGIN.test(login)) return "";
+  return `https://github.com/${login}`;
+}
+
 export function githubAvatarUrl(
   username: string | null | undefined,
   displaySize: number,

@@ -55,7 +55,7 @@ KV 绑定不要写占位 id。部署时 Wrangler 会自动创建 `FIDELIUS` 命�
 5. 先部署 Fidelius 代码，再在 Access 追加 GitHub 登录。Zero Trust 增加 GitHub IdP，完成 GitHub OAuth App 授权。Access 应用同时保留原来的邮箱登录。Access 的 GitHub 回调保持 `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`。
 6. 在用于绑定的 GitHub OAuth 应用中追加回调 `https://<Fidelius域名>/api/github/callback`。可给 Access 正在用的应用加这一条，也可另建一个只用于绑定的应用。通配匹配保持关闭。不要改掉 Access 原有回调。
 7. 策略须继续放行现有成员的 Access 邮箱，并放行将用 GitHub 登录的人。若现在只按公司邮箱域名放行，个人 GitHub 邮箱会被 Access 直接拒绝，到不了 Fidelius。不要收紧现有邮箱策略。可按 GitHub 组织或登录方式放行。
-8. 成员先用 Access 邮箱登录并完成验证器绑定，再在个人资料点击「绑定 GitHub」完成授权。授权成功后写入用户名、用户 ID、昵称和已验证主邮箱。未绑定就用 GitHub 登录会看到未开通页，不会被记成可开通访客。已绑定用户名时，侧栏、个人资料和团队列表显示该用户名的 GitHub 头像。
+8. 成员先用 Access 邮箱登录并完成验证器绑定，再在个人资料点击「绑定 GitHub」完成授权。授权成功后写入用户名、用户 ID、昵称和已验证主邮箱。未绑定就用 GitHub 登录会看到未开通页，不会被记成可开通访客。已绑定用户名时，侧栏、个人资料和团队列表显示该用户名的 GitHub 头像。团队列表只显示头像与昵称，点头像或昵称打开该用户的 GitHub 主页。
 9. 首次引导仍用 `BOOTSTRAP_ADMIN_EMAIL` 做邮箱登录。不要先打开 GitHub 登录再部署代码。
 
 丢失 `MASTER_KEY` 无法恢复已有记录。不要把 `MASTER_KEY` 写进 `wrangler.jsonc`。顶层 `access.dev` 只给本地，不要当生产身份。
